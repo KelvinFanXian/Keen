@@ -35,6 +35,48 @@ enum GitFileStatus: Equatable, Sendable {
         if index == 82 || worktree == 82 || index == 67 || worktree == 67 { return .renamed }
         return .modified
     }
+
+    // A folder with several kinds of changes shows the most urgent one.
+    var decorationPriority: Int {
+        switch self {
+        case .untracked: 0
+        case .added, .renamed: 1
+        case .modified: 2
+        case .conflicted: 3
+        }
+    }
+}
+
+struct GitDirectoryDecoration: Equatable, Sendable {
+    var status: GitFileStatus
+    var changedFileCount: Int
+}
+
+struct GitStatusDecorations: Equatable, Sendable {
+    let files: [URL: GitFileStatus]
+    let directories: [URL: GitDirectoryDecoration]
+
+    init(files: [URL: GitFileStatus], workspaceURL: URL) {
+        self.files = files
+        let root = workspaceURL.standardizedFileURL
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        var directories: [URL: GitDirectoryDecoration] = [:]
+
+        for (fileURL, status) in files {
+            var directory = fileURL.deletingLastPathComponent().standardizedFileURL
+            while directory == root || directory.path.hasPrefix(rootPrefix) {
+                var decoration = directories[directory] ?? GitDirectoryDecoration(status: status, changedFileCount: 0)
+                decoration.changedFileCount += 1
+                if status.decorationPriority > decoration.status.decorationPriority {
+                    decoration.status = status
+                }
+                directories[directory] = decoration
+                if directory == root { break }
+                directory = directory.deletingLastPathComponent().standardizedFileURL
+            }
+        }
+        self.directories = directories
+    }
 }
 
 enum GitStatusScanner {
@@ -59,7 +101,9 @@ enum GitStatusScanner {
                   let path = String(bytes: entry.dropFirst(3), encoding: .utf8) else { continue }
             let status = GitFileStatus.from(index: entry[0], worktree: entry[1])
             let url = rootURL.appendingPathComponent(path).standardizedFileURL
-            statuses[url] = status
+            if ["md", "markdown"].contains(url.pathExtension.lowercased()) {
+                statuses[url] = status
+            }
             if entry[0] == 82 || entry[0] == 67 || entry[1] == 82 || entry[1] == 67 {
                 index += 1 // Rename/copy records have a second, old path.
             }

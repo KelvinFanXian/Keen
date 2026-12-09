@@ -32,7 +32,7 @@ private final class ExplorerTreeState: ObservableObject {
 
 struct ExplorerView: View {
     @EnvironmentObject private var store: WorkspaceStore
-    @State private var gitStatuses: [URL: GitFileStatus] = [:]
+    @State private var gitDecorations: GitStatusDecorations?
     @State private var showWorkspaceMenu = false
     @StateObject private var treeState = ExplorerTreeState()
     @FocusState private var treeFocused: Bool
@@ -43,7 +43,7 @@ struct ExplorerView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 1) {
-                            FileNodeRow(node: root, depth: 0, treeState: treeState, gitStatuses: gitStatuses) {
+                            FileNodeRow(node: root, depth: 0, treeState: treeState, gitDecorations: gitDecorations) {
                                 treeFocused = true
                             }
                                 .environmentObject(store)
@@ -105,16 +105,19 @@ struct ExplorerView: View {
         .onAppear { treeState.reset(rootURL: store.rootNode?.url) }
         .onChange(of: store.rootNode?.id) { _, _ in
             treeState.reset(rootURL: store.rootNode?.url)
-            gitStatuses = [:]
+            gitDecorations = nil
         }
         .task(id: store.rootNode?.url.standardizedFileURL) {
             guard let workspaceURL = store.rootNode?.url else { return }
             while !Task.isCancelled {
-                let statuses = await Task.detached(priority: .utility) {
-                    GitStatusScanner.scan(workspaceURL: workspaceURL)
+                let decorations = await Task.detached(priority: .utility) {
+                    GitStatusDecorations(
+                        files: GitStatusScanner.scan(workspaceURL: workspaceURL),
+                        workspaceURL: workspaceURL
+                    )
                 }.value
                 guard !Task.isCancelled else { return }
-                if gitStatuses != statuses { gitStatuses = statuses }
+                if gitDecorations != decorations { gitDecorations = decorations }
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -344,7 +347,7 @@ private struct FileNodeRow: View {
     @ObservedObject var treeState: ExplorerTreeState
     let node: FileNode
     let depth: Int
-    let gitStatuses: [URL: GitFileStatus]
+    let gitDecorations: GitStatusDecorations?
     let focusTree: () -> Void
     @State private var children: [FileNode] = []
     @State private var watcher: FileWatcher?
@@ -353,19 +356,25 @@ private struct FileNodeRow: View {
         node: FileNode,
         depth: Int,
         treeState: ExplorerTreeState,
-        gitStatuses: [URL: GitFileStatus],
+        gitDecorations: GitStatusDecorations?,
         focusTree: @escaping () -> Void = {}
     ) {
         self.node = node
         self.depth = depth
         self.treeState = treeState
-        self.gitStatuses = gitStatuses
+        self.gitDecorations = gitDecorations
         self.focusTree = focusTree
     }
 
     private var expanded: Bool { treeState.isExpanded(node.url) }
     private var hasCursor: Bool { treeState.cursorURL?.standardizedFileURL == node.url.standardizedFileURL }
-    private var gitStatus: GitFileStatus? { node.isDirectory ? nil : gitStatuses[node.url.standardizedFileURL] }
+    private var directoryDecoration: GitDirectoryDecoration? {
+        guard node.isDirectory, !expanded else { return nil }
+        return gitDecorations?.directories[node.url.standardizedFileURL]
+    }
+    private var gitStatus: GitFileStatus? {
+        node.isDirectory ? directoryDecoration?.status : gitDecorations?.files[node.url.standardizedFileURL]
+    }
 
     private var gitColor: Color? {
         switch gitStatus {
@@ -385,7 +394,7 @@ private struct FileNodeRow: View {
                         .font(.system(size: 9, weight: .semibold))
                         .frame(width: 12)
                     Image(systemName: expanded ? "folder.fill" : "folder")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(gitColor ?? Color.secondary)
                 } else {
                     Color.clear.frame(width: 12, height: 1)
                     Image(systemName: "doc.text")
@@ -396,7 +405,7 @@ private struct FileNodeRow: View {
                     .truncationMode(.middle)
                     .foregroundStyle(gitColor ?? (node.isDirectory ? Color.primary.opacity(0.67) : Color.primary.opacity(0.76)))
                 Spacer(minLength: 0)
-                if let gitStatus {
+                if let gitStatus, !node.isDirectory {
                     Text(gitStatus.badge)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(gitColor ?? Color.secondary)
@@ -409,7 +418,7 @@ private struct FileNodeRow: View {
             .background(rowBackground)
             .id(node.url.standardizedFileURL)
             .gesture(rowGesture)
-            .help(gitStatus?.description ?? node.name)
+            .help(directoryDecoration.map { "包含 \($0.changedFileCount) 个未提交的 Markdown 文件" } ?? gitStatus?.description ?? node.name)
             .contextMenu {
                 Button("打开") {
                     if node.isDirectory { store.openFolder(node.url) } else { store.openFile(node.url) }
@@ -428,7 +437,7 @@ private struct FileNodeRow: View {
 
             if node.isDirectory && expanded {
                 ForEach(children) { child in
-                    FileNodeRow(node: child, depth: depth + 1, treeState: treeState, gitStatuses: gitStatuses, focusTree: focusTree)
+                    FileNodeRow(node: child, depth: depth + 1, treeState: treeState, gitDecorations: gitDecorations, focusTree: focusTree)
                         .environmentObject(store)
                 }
             }
