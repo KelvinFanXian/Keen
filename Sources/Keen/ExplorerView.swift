@@ -32,6 +32,7 @@ private final class ExplorerTreeState: ObservableObject {
 
 struct ExplorerView: View {
     @EnvironmentObject private var store: WorkspaceStore
+    @State private var gitStatuses: [URL: GitFileStatus] = [:]
     @State private var showWorkspaceMenu = false
     @StateObject private var treeState = ExplorerTreeState()
     @FocusState private var treeFocused: Bool
@@ -42,7 +43,7 @@ struct ExplorerView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 1) {
-                            FileNodeRow(node: root, depth: 0, treeState: treeState) {
+                            FileNodeRow(node: root, depth: 0, treeState: treeState, gitStatuses: gitStatuses) {
                                 treeFocused = true
                             }
                                 .environmentObject(store)
@@ -104,6 +105,18 @@ struct ExplorerView: View {
         .onAppear { treeState.reset(rootURL: store.rootNode?.url) }
         .onChange(of: store.rootNode?.id) { _, _ in
             treeState.reset(rootURL: store.rootNode?.url)
+            gitStatuses = [:]
+        }
+        .task(id: store.rootNode?.url.standardizedFileURL) {
+            guard let workspaceURL = store.rootNode?.url else { return }
+            while !Task.isCancelled {
+                let statuses = await Task.detached(priority: .utility) {
+                    GitStatusScanner.scan(workspaceURL: workspaceURL)
+                }.value
+                guard !Task.isCancelled else { return }
+                if gitStatuses != statuses { gitStatuses = statuses }
+                try? await Task.sleep(for: .seconds(5))
+            }
         }
     }
 
@@ -331,6 +344,7 @@ private struct FileNodeRow: View {
     @ObservedObject var treeState: ExplorerTreeState
     let node: FileNode
     let depth: Int
+    let gitStatuses: [URL: GitFileStatus]
     let focusTree: () -> Void
     @State private var children: [FileNode] = []
     @State private var watcher: FileWatcher?
@@ -339,16 +353,29 @@ private struct FileNodeRow: View {
         node: FileNode,
         depth: Int,
         treeState: ExplorerTreeState,
+        gitStatuses: [URL: GitFileStatus],
         focusTree: @escaping () -> Void = {}
     ) {
         self.node = node
         self.depth = depth
         self.treeState = treeState
+        self.gitStatuses = gitStatuses
         self.focusTree = focusTree
     }
 
     private var expanded: Bool { treeState.isExpanded(node.url) }
     private var hasCursor: Bool { treeState.cursorURL?.standardizedFileURL == node.url.standardizedFileURL }
+    private var gitStatus: GitFileStatus? { node.isDirectory ? nil : gitStatuses[node.url.standardizedFileURL] }
+
+    private var gitColor: Color? {
+        switch gitStatus {
+        case .untracked, .added: Color(red: 0.345, green: 0.486, blue: 0.047)
+        case .renamed: Color(red: 0, green: 0.443, blue: 0)
+        case .modified: Color(red: 0.40, green: 0.45, blue: 0.035)
+        case .conflicted: Color(red: 0.678, green: 0.027, blue: 0.027)
+        case nil: nil
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -367,8 +394,13 @@ private struct FileNodeRow: View {
                 Text(node.name)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .foregroundStyle(node.isDirectory ? Color.primary.opacity(0.67) : Color.primary.opacity(0.76))
+                    .foregroundStyle(gitColor ?? (node.isDirectory ? Color.primary.opacity(0.67) : Color.primary.opacity(0.76)))
                 Spacer(minLength: 0)
+                if let gitStatus {
+                    Text(gitStatus.badge)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(gitColor ?? Color.secondary)
+                }
             }
             .padding(.leading, CGFloat(depth) * 13 + 8)
             .padding(.trailing, 6)
@@ -377,6 +409,7 @@ private struct FileNodeRow: View {
             .background(rowBackground)
             .id(node.url.standardizedFileURL)
             .gesture(rowGesture)
+            .help(gitStatus?.description ?? node.name)
             .contextMenu {
                 Button("打开") {
                     if node.isDirectory { store.openFolder(node.url) } else { store.openFile(node.url) }
@@ -395,7 +428,7 @@ private struct FileNodeRow: View {
 
             if node.isDirectory && expanded {
                 ForEach(children) { child in
-                    FileNodeRow(node: child, depth: depth + 1, treeState: treeState, focusTree: focusTree)
+                    FileNodeRow(node: child, depth: depth + 1, treeState: treeState, gitStatuses: gitStatuses, focusTree: focusTree)
                         .environmentObject(store)
                 }
             }

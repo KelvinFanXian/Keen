@@ -16,6 +16,7 @@ Keen 面向使用 Claude Code、Codex 等 Agent 开发软件的工程师。它�
 
 - 原生 SwiftUI / AppKit 三栏界面
 - 按需加载的 Markdown 文件树
+- 文件树以浅色 Git 标记显示未跟踪、新增、重命名、修改和冲突的 Markdown 文件，不修改仓库
 - 基于 Apple `swift-markdown` AST 的只读 HTML 渲染
 - H1～H6 文档大纲和双向章节定位
 - 文档内相对路径 Markdown 链接打开目标文档预览并支持章节锚点
@@ -100,7 +101,6 @@ docs/PERFORMANCE.md    性能目标、口径与实测记录
 docs/KNOWN_ISSUES.md   当前限制和待解决问题
 docs/UI_WALK.md        真实界面走查记录与视觉回归项
 AGENTS.md              通用的分支、提交、推送与署名规则
-CLAUDE.md              指向通用规则，兼容 Claude
 ```
 
 ## 产品边界
