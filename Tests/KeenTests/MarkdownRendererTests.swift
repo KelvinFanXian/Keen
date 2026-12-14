@@ -86,29 +86,33 @@ import WebKit
     #expect(result.html.contains("table.issue-table th:nth-child(1)"))
 }
 
-@Test func keepsObjectInventoryHeadersReadableWithoutChangingOtherTables() {
+@Test func keepsLongDetailTableHeadersReadableWithoutChangingOtherTables() {
     let source = """
     | 模块 | 数量 | 对象与整理口径 |
     | --- | --- | --- |
-    | Flowable | 47 张表 | 39 张 act_*、8 张 flw_*。由候选版本生成整批结构。 |
+    | Flowable | 47 张表 | 39 张 act_*、8 张 flw_*。由候选版本生成整批结构，包含依赖的序列及引擎版本记录。 |
+
+    | 对象 | 字段数 | 两套参照均无中文注释的字段 |
+    | --- | --- | --- |
+    | bpm_cc_record | 15 | id、process_instance_id、process_definition_key、business_key、task_id、tenant_id |
 
     | 模块 | 数量 | 说明 |
     | --- | --- | --- |
     | 普通 | 1 | 保持原有列宽逻辑 |
     """
     let html = MarkdownRenderer().render(source: source, baseURL: URL(fileURLWithPath: "/tmp/docs")).html
-    #expect(html.contains("<table class=\"columns-3 object-inventory-table\">"))
+    #expect(html.components(separatedBy: "<table class=\"columns-3 wide-detail-table\">").count == 3)
     #expect(html.contains("<table class=\"columns-3\"><thead><tr><th>模块</th><th>数量</th><th>说明</th>"))
-    #expect(html.contains("table.object-inventory-table { width:100%; min-width:640px; max-width:none; table-layout:fixed; }"))
-    #expect(html.contains("table.object-inventory-table th:nth-child(1),table.object-inventory-table td:nth-child(1) { width:160px; overflow-wrap:break-word; word-break:normal; }"))
-    #expect(html.contains("table.object-inventory-table th:nth-child(2),table.object-inventory-table td:nth-child(2) { width:104px; overflow-wrap:break-word; word-break:normal; }"))
+    #expect(html.contains("table.wide-detail-table { width:100%; min-width:700px; max-width:none; table-layout:fixed; }"))
+    #expect(html.contains("table.wide-detail-table th:nth-child(1),table.wide-detail-table td:nth-child(1) { width:200px; overflow-wrap:break-word; word-break:normal; }"))
+    #expect(html.contains("table.wide-detail-table th:nth-child(2),table.wide-detail-table td:nth-child(2) { width:120px; overflow-wrap:break-word; word-break:normal; }"))
     #expect(html.contains("html[data-style='swiss'] table.history-table,table.history-table { width:100%; table-layout:auto; }"))
     #expect(html.contains("html[data-style='swiss'] table.issue-table,table.issue-table { width:100%; table-layout:fixed; }"))
 }
 
 @MainActor
 @Test(.enabled(if: ProcessInfo.processInfo.environment["KEEN_WEBKIT_INTEGRATION"] == "1"))
-func webViewKeepsObjectInventoryColumnsReadable() async throws {
+func webViewKeepsLongDetailColumnsReadable() async throws {
     let source = """
     | 模块 | 数量 | 对象与整理口径 |
     | --- | --- | --- |
@@ -124,7 +128,7 @@ func webViewKeepsObjectInventoryColumnsReadable() async throws {
         (() => {
           if (!window.keenConfigure) return null;
           window.keenConfigure('light', 'swiss', 15, 860, false);
-          return [...document.querySelectorAll('table.object-inventory-table th')]
+          return [...document.querySelectorAll('table.wide-detail-table th')]
             .map(cell => cell.getBoundingClientRect().width);
         })()
         """) as? [Double]
@@ -132,8 +136,8 @@ func webViewKeepsObjectInventoryColumnsReadable() async throws {
         try await Task.sleep(for: .milliseconds(50))
     }
     #expect(widths?.count == 3)
-    #expect((widths?[0] ?? 0) >= 155)
-    #expect((widths?[1] ?? 0) >= 100)
+    #expect((widths?[0] ?? 0) >= 195)
+    #expect((widths?[1] ?? 0) >= 115)
     #expect((widths?[2] ?? 0) >= 300)
 }
 
