@@ -86,6 +86,57 @@ import WebKit
     #expect(result.html.contains("table.issue-table th:nth-child(1)"))
 }
 
+@Test func keepsObjectInventoryHeadersReadableWithoutChangingOtherTables() {
+    let source = """
+    | 模块 | 数量 | 对象与整理口径 |
+    | --- | --- | --- |
+    | Flowable | 47 张表 | 39 张 act_*、8 张 flw_*。由候选版本生成整批结构。 |
+
+    | 模块 | 数量 | 说明 |
+    | --- | --- | --- |
+    | 普通 | 1 | 保持原有列宽逻辑 |
+    """
+    let html = MarkdownRenderer().render(source: source, baseURL: URL(fileURLWithPath: "/tmp/docs")).html
+    #expect(html.contains("<table class=\"columns-3 object-inventory-table\">"))
+    #expect(html.contains("<table class=\"columns-3\"><thead><tr><th>模块</th><th>数量</th><th>说明</th>"))
+    #expect(html.contains("table.object-inventory-table { width:100%; min-width:640px; max-width:none; table-layout:fixed; }"))
+    #expect(html.contains("table.object-inventory-table th:nth-child(1),table.object-inventory-table td:nth-child(1) { width:160px; overflow-wrap:break-word; word-break:normal; }"))
+    #expect(html.contains("table.object-inventory-table th:nth-child(2),table.object-inventory-table td:nth-child(2) { width:104px; overflow-wrap:break-word; word-break:normal; }"))
+    #expect(html.contains("html[data-style='swiss'] table.history-table,table.history-table { width:100%; table-layout:auto; }"))
+    #expect(html.contains("html[data-style='swiss'] table.issue-table,table.issue-table { width:100%; table-layout:fixed; }"))
+}
+
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KEEN_WEBKIT_INTEGRATION"] == "1"))
+func webViewKeepsObjectInventoryColumnsReadable() async throws {
+    let source = """
+    | 模块 | 数量 | 对象与整理口径 |
+    | --- | --- | --- |
+    | Flowable | 47 张表 | 39 张 act_*、8 张 flw_*。由候选版本生成整批结构，包含依赖的序列及引擎版本记录。 |
+    """
+    let html = MarkdownRenderer().render(source: source, baseURL: FileManager.default.temporaryDirectory).html
+    let webView = WKWebView(frame: .init(x: 0, y: 0, width: 800, height: 500))
+    webView.loadHTMLString(html, baseURL: FileManager.default.temporaryDirectory)
+
+    var widths: [Double]?
+    for _ in 0..<60 {
+        widths = try? await webView.evaluateJavaScript("""
+        (() => {
+          if (!window.keenConfigure) return null;
+          window.keenConfigure('light', 'swiss', 15, 860, false);
+          return [...document.querySelectorAll('table.object-inventory-table th')]
+            .map(cell => cell.getBoundingClientRect().width);
+        })()
+        """) as? [Double]
+        if widths?.count == 3 { break }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(widths?.count == 3)
+    #expect((widths?[0] ?? 0) >= 155)
+    #expect((widths?[1] ?? 0) >= 100)
+    #expect((widths?[2] ?? 0) >= 300)
+}
+
 @Test func rendersRemoteImagesAndBlocksUnsafeSources() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     let images = directory.appendingPathComponent("images", isDirectory: true)
