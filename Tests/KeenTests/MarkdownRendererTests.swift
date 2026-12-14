@@ -96,16 +96,21 @@ import WebKit
     | --- | --- | --- |
     | bpm_cc_record | 15 | id、process_instance_id、process_definition_key、business_key、task_id、tenant_id |
 
+    | 模块 | 新表 | 字段 | 显式索引 | 对象与整理口径 |
+    | --- | --- | --- | --- | --- |
+    | Flowable | 47 | 629 | 131 | 39 张 act_*、8 张 flw_*。以已演练的同版结构为依据，保留引擎约束和索引。 |
+
     | 模块 | 数量 | 说明 |
     | --- | --- | --- |
     | 普通 | 1 | 保持原有列宽逻辑 |
     """
     let html = MarkdownRenderer().render(source: source, baseURL: URL(fileURLWithPath: "/tmp/docs")).html
-    #expect(html.components(separatedBy: "<table class=\"columns-3 wide-detail-table\">").count == 3)
+    #expect(html.components(separatedBy: "<table class=\"columns-3 wide-detail-table\" style=\"min-width:680px\">").count == 3)
+    #expect(html.contains("<table class=\"columns-5 wide-detail-table\" style=\"min-width:920px\">"))
     #expect(html.contains("<table class=\"columns-3\"><thead><tr><th>模块</th><th>数量</th><th>说明</th>"))
-    #expect(html.contains("table.wide-detail-table { width:100%; min-width:700px; max-width:none; table-layout:fixed; }"))
+    #expect(html.contains("table.wide-detail-table { width:100%; max-width:none; table-layout:fixed; }"))
     #expect(html.contains("table.wide-detail-table th:nth-child(1),table.wide-detail-table td:nth-child(1) { width:200px; overflow-wrap:break-word; word-break:normal; }"))
-    #expect(html.contains("table.wide-detail-table th:nth-child(2),table.wide-detail-table td:nth-child(2) { width:120px; overflow-wrap:break-word; word-break:normal; }"))
+    #expect(html.contains("table.wide-detail-table th:not(:first-child):not(:last-child),table.wide-detail-table td:not(:first-child):not(:last-child) { width:120px; overflow-wrap:break-word; word-break:normal; }"))
     #expect(html.contains("html[data-style='swiss'] table.history-table,table.history-table { width:100%; table-layout:auto; }"))
     #expect(html.contains("html[data-style='swiss'] table.issue-table,table.issue-table { width:100%; table-layout:fixed; }"))
 }

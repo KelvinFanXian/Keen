@@ -82,9 +82,9 @@ struct MarkdownRenderer {
         table.issue-table th:nth-child(1),table.issue-table td:nth-child(1) { width:90px; min-width:90px; overflow-wrap:normal; word-break:normal; }
         table.issue-table th:nth-child(2),table.issue-table td:nth-child(2) { width:22%; }
         table.issue-table th:nth-child(3),table.issue-table td:nth-child(3) { width:16%; }
-        html[data-style='swiss'] table.wide-detail-table,table.wide-detail-table { width:100%; min-width:700px; max-width:none; table-layout:fixed; }
+        html[data-style='swiss'] table.wide-detail-table,table.wide-detail-table { width:100%; max-width:none; table-layout:fixed; }
         table.wide-detail-table th:nth-child(1),table.wide-detail-table td:nth-child(1) { width:200px; overflow-wrap:break-word; word-break:normal; }
-        table.wide-detail-table th:nth-child(2),table.wide-detail-table td:nth-child(2) { width:120px; overflow-wrap:break-word; word-break:normal; }
+        table.wide-detail-table th:not(:first-child):not(:last-child),table.wide-detail-table td:not(:first-child):not(:last-child) { width:120px; overflow-wrap:break-word; word-break:normal; }
         img { max-width:100%; height:auto; border-radius:4px; } hr { border:0; border-top:1px solid var(--line); margin:2em 0; }
         ul.task-list { list-style:none; padding-left:.15em; }
         .task-list > li { display:grid; grid-template-columns:22px minmax(0,1fr); align-items:start; margin:.28em 0; }
@@ -382,12 +382,14 @@ private struct HTMLBuilder {
         let headerTitles = headerCells.map { plainText($0).trimmingCharacters(in: .whitespacesAndNewlines) }
         let isHistoryTable = headerTitles == ["时间", "版本", "描述", "作者", "审核人"]
         let isIssueTable = headerTitles == ["正式编号", "问题", "证据", "状态"]
-        let hasLongDetailColumn = columnCount == 3 && table.body.children.contains { row in
+        let hasLongDetailColumn = !isHistoryTable && !isIssueTable && columnCount >= 3 && table.body.children.contains { row in
             guard let lastCell = Array(row.children).last else { return false }
             return plainText(lastCell).count >= 40
         }
         let semanticClass = isHistoryTable ? " history-table" : (isIssueTable ? " issue-table" : (hasLongDetailColumn ? " wide-detail-table" : ""))
         let tableClasses = "columns-\(columnCount)\(semanticClass)"
+        let minimumWidth = 200 + max(0, columnCount - 2) * 120 + 360
+        let tableWidth = hasLongDetailColumn ? " style=\"min-width:\(minimumWidth)px\"" : ""
         let header = headerCells.map { cell in
             "<th>\(renderChildren(cell))</th>"
         }.joined()
@@ -397,7 +399,7 @@ private struct HTMLBuilder {
             }.joined()
             return "<tr>\(cells)</tr>"
         }.joined()
-        return "<div class=\"table-wrap\"><table class=\"\(tableClasses)\"><thead><tr>\(header)</tr></thead><tbody>\(rows)</tbody></table></div>"
+        return "<div class=\"table-wrap\"><table class=\"\(tableClasses)\"\(tableWidth)><thead><tr>\(header)</tr></thead><tbody>\(rows)</tbody></table></div>"
     }
 
     private func plainText(_ markup: any Markup) -> String {
