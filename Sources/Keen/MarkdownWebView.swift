@@ -2,6 +2,22 @@ import AppKit
 import SwiftUI
 import WebKit
 
+// WebKit moves the web view into its own window for element fullscreen.
+// Keep SwiftUI's column sizing on a stable parent in the reader window.
+final class ReaderContainer: NSView {
+    let webView: ReaderWebView
+
+    init(webView: ReaderWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+        webView.autoresizingMask = [.width, .height]
+        addSubview(webView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 // Keep page magnification disabled. Only the fullscreen diagram consumes these gestures.
 final class ReaderWebView: WKWebView {
     convenience init(readerConfiguration configuration: WKWebViewConfiguration) {
@@ -60,7 +76,7 @@ struct MarkdownWebView: NSViewRepresentable {
         Coordinator(findResult: $findResult, selectedHeadingID: $selectedHeadingID, sourceURL: sourceURL, openLocalMarkdown: openLocalMarkdown, onScrollPositionChanged: onScrollPositionChanged, onFindRequested: onFindRequested, onVimCommand: onVimCommand)
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> ReaderContainer {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.websiteDataStore = .nonPersistent()
@@ -77,10 +93,11 @@ struct MarkdownWebView: NSViewRepresentable {
         context.coordinator.lastRequestedHeading = selectedHeadingID
         context.coordinator.isLoading = true
         webView.loadHTMLString(document.html, baseURL: baseURL)
-        return webView
+        return ReaderContainer(webView: webView)
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ container: ReaderContainer, context: Context) {
+        let webView = container.webView
         context.coordinator.openLocalMarkdown = openLocalMarkdown
         context.coordinator.onScrollPositionChanged = onScrollPositionChanged
         context.coordinator.onFindRequested = onFindRequested
@@ -113,7 +130,8 @@ struct MarkdownWebView: NSViewRepresentable {
         context.coordinator.performFindIfNeeded()
     }
 
-    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+    static func dismantleNSView(_ container: ReaderContainer, coordinator: Coordinator) {
+        let webView = container.webView
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "keen")
         webView.navigationDelegate = nil
     }

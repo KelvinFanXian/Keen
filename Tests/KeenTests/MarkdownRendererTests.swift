@@ -310,6 +310,34 @@ func webViewPostsRelativeMarkdownLinkClick() async throws {
 
 @MainActor
 @Test(.enabled(if: ProcessInfo.processInfo.environment["KEEN_WEBKIT_INTEGRATION"] == "1"))
+func readerColumnResizeDoesNotShrinkFullscreenWebView() {
+    let webView = ReaderWebView(readerConfiguration: WKWebViewConfiguration())
+    let column: MarkdownWebView.NSViewType = ReaderContainer(webView: webView)
+    column.setFrameSize(.init(width: 1170, height: 1012))
+    #expect(webView.frame == column.bounds)
+
+    // Model WebKit's placeholder swap without opening a window or taking focus.
+    let placeholder = NSView(frame: column.bounds)
+    placeholder.autoresizingMask = [.width, .height]
+    column.replaceSubview(webView, with: placeholder)
+    let screen = NSView(frame: .init(x: 0, y: 0, width: 1920, height: 1080))
+    screen.addSubview(webView)
+    webView.frame = screen.bounds
+    column.setFrameSize(.init(width: 1150, height: 1012))
+    column.layoutSubtreeIfNeeded()
+    #expect(column.webView === webView)
+    #expect(webView.frame == screen.bounds)
+    #expect(placeholder.frame == column.bounds)
+
+    webView.removeFromSuperview()
+    webView.frame = placeholder.frame
+    column.replaceSubview(placeholder, with: webView)
+    column.setFrameSize(.init(width: 960, height: 720))
+    #expect(webView.frame == column.bounds)
+}
+
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KEEN_WEBKIT_INTEGRATION"] == "1"))
 func webViewZoomsOnlyTheFullscreenDiagram() async throws {
     let view = ReaderWebView(readerConfiguration: WKWebViewConfiguration())
     view.frame = .init(x: 0, y: 0, width: 760, height: 480)
