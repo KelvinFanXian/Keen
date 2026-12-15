@@ -303,8 +303,91 @@ func webViewPostsRelativeMarkdownLinkClick() async throws {
     """
     let html = MarkdownRenderer().render(source: source, baseURL: URL(fileURLWithPath: "/tmp/docs")).html
     #expect(html.components(separatedBy: "class=\"mermaid-shell\"").count == 3)
-    #expect(html.contains("window.keenMermaidFit = () => shells.forEach(fit)"))
+    #expect(html.contains("document.fullscreenElement ? fitScreen() : shells.forEach(fit)"))
+    #expect(html.components(separatedBy: "class=\"mermaid-fullscreen\"").count == 3)
     #expect(html.components(separatedBy: "onclick=\"keenMermaidFit()\"").count == 3)
+}
+
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KEEN_WEBKIT_INTEGRATION"] == "1"))
+func webViewZoomsOnlyTheFullscreenDiagram() async throws {
+    let view = ReaderWebView(readerConfiguration: WKWebViewConfiguration())
+    view.frame = .init(x: 0, y: 0, width: 760, height: 480)
+    #expect(view.configuration.preferences.isElementFullscreenEnabled)
+    let source = """
+    ```mermaid
+    flowchart TD
+    A[产品基础数据已入库] --> B[车间 15 · 线别 20]
+    A --> C[质检分类和方案待建]
+    B --> D[工段 30、工序 322 已入库]
+    C --> D
+    ```
+
+    ```mermaid
+    flowchart LR
+    X --> Y
+    ```
+    """
+    let base = FileManager.default.temporaryDirectory
+    // Offscreen WKWebView rejects system fullscreen. Substitute only the window transition.
+    let html = MarkdownRenderer().render(source: source, baseURL: base).html
+        .replacingOccurrences(of: ".mermaid-shell:fullscreen", with: ".mermaid-shell.test-screen")
+    view.loadHTMLString(html, baseURL: base)
+    for _ in 0..<100 {
+        if (try? await view.evaluateJavaScript("document.querySelectorAll('.mermaid-stage svg').length") as? Int) == 2 { break }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    let checks = try await view.evaluateJavaScript("""
+      (() => {
+        let current = null;
+        Object.defineProperty(document, 'fullscreenElement', {get: () => current});
+        const change = shell => {
+          if (current) current.classList.remove('test-screen');
+          current = shell;
+          if (current) current.classList.add('test-screen');
+          document.dispatchEvent(new Event('fullscreenchange'));
+        };
+        const style = document.createElement('style');
+        style.textContent = '.mermaid-shell.test-screen { position:fixed; inset:0; z-index:10; }';
+        document.head.appendChild(style);
+        keenConfigure('light', 'swiss', 15, 860, true);
+        keenMermaidFit();
+        const [first, other] = document.querySelectorAll('.mermaid-shell');
+        first.requestFullscreen = async () => change(first);
+        document.exitFullscreen = async () => change(null);
+        const stage = first.querySelector('.mermaid-stage'), viewport = first.querySelector('.mermaid-viewport');
+        const state = () => JSON.stringify([...document.querySelectorAll('.mermaid-stage')].map(s => s.dataset));
+        const baseline = state();
+        const vimScroll = () => !document.dispatchEvent(new KeyboardEvent('keydown', {key:'j', cancelable:true}));
+        other.querySelector('[title="放大"]').click();
+        window.scrollTo(0, 60);
+        const initial = state(), initialY = scrollY;
+        first.querySelector('.mermaid-fullscreen').click();
+        const blocked = !vimScroll();
+        const before = stage.getBoundingClientRect();
+        const x = before.left + before.width * .55, y = before.top + before.height * .55;
+        const fits = before.width <= viewport.clientWidth && before.height <= viewport.clientHeight;
+        keenDiagramGesture(x, y, 4);
+        const after = stage.getBoundingClientRect();
+        const anchored = Math.abs(after.left + after.width * .55 - x) < 2 &&
+                         Math.abs(after.top + after.height * .55 - y) < 2;
+        const panned = viewport.scrollTop > 0 && viewport.scrollLeft > 0;
+        keenDiagramGesture(x, y, null);
+        const reset = Math.abs(stage.getBoundingClientRect().width - before.width) < 1;
+        keenDiagramGesture(x, y, null);
+        const zoomed = stage.getBoundingClientRect().width > before.width;
+        first.querySelector('.mermaid-fit').click();
+        const refit = Math.abs(stage.getBoundingClientRect().width - before.width) < 1;
+        first.querySelector('.mermaid-fullscreen').click();
+        const restored = !current && initialY > 0 && scrollY === initialY && state() === initial;
+        keenMermaidFit();
+        const allFit = state() !== initial && state() === baseline;
+        const vimRestored = blocked && vimScroll();
+        return {fits, anchored, panned, reset, zoomed, refit, restored, allFit, vimRestored};
+      })()
+    """) as? [String: Bool]
+    let results = try #require(checks)
+    #expect(results.values.allSatisfy { $0 }, "\(results)")
 }
 
 @MainActor

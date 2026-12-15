@@ -2,6 +2,32 @@ import AppKit
 import SwiftUI
 import WebKit
 
+// Keep page magnification disabled. Only the fullscreen diagram consumes these gestures.
+final class ReaderWebView: WKWebView {
+    convenience init(readerConfiguration configuration: WKWebViewConfiguration) {
+        configuration.preferences.isElementFullscreenEnabled = true
+        self.init(frame: .zero, configuration: configuration)
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard fullscreenState == .inFullscreen else { return super.magnify(with: event) }
+        guard event.magnification != 0 else { return }
+        zoomDiagram(at: event.locationInWindow, factor: 1 + event.magnification)
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        guard fullscreenState == .inFullscreen else { return super.smartMagnify(with: event) }
+        zoomDiagram(at: event.locationInWindow, factor: nil)
+    }
+
+    private func zoomDiagram(at location: NSPoint, factor: CGFloat?) {
+        let point = convert(location, from: nil)
+        let y = isFlipped ? point.y : bounds.height - point.y
+        let scale = factor.map { String(Double($0)) } ?? "null"
+        evaluateJavaScript("window.keenDiagramGesture?.(\(point.x), \(y), \(scale))")
+    }
+}
+
 enum ReaderVimCommand: String {
     case nextFind
     case previousFind
@@ -40,7 +66,7 @@ struct MarkdownWebView: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(context.coordinator, name: "keen")
         configuration.setURLSchemeHandler(LocalImageSchemeHandler(directory: baseURL), forURLScheme: LocalImageResource.scheme)
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = ReaderWebView(readerConfiguration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         context.coordinator.webView = webView

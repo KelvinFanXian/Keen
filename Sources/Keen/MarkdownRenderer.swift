@@ -52,6 +52,15 @@ struct MarkdownRenderer {
         .mermaid-shell { position:relative; margin:1.25em 0; border:0; background:transparent; overflow:visible; }
         .mermaid-toolbar { position:absolute; z-index:3; right:0; top:0; display:flex; justify-content:flex-end; gap:5px; padding:0; }
         .mermaid-toolbar button { border:1px solid var(--line); border-radius:5px; background:var(--bg); color:var(--fg); min-width:28px; padding:3px 8px; }
+        .mermaid-toolbar button:hover { background:var(--code); }
+        .mermaid-fullscreen svg { display:block; margin:auto; }
+        .mermaid-fullscreen .contract, .mermaid-shell:fullscreen .mermaid-fullscreen .expand { display:none; }
+        .mermaid-shell:fullscreen .mermaid-fullscreen .contract { display:block; }
+        .mermaid-shell:fullscreen { margin:0; background:var(--bg); user-select:none; -webkit-user-select:none; }
+        .mermaid-shell:fullscreen .mermaid-toolbar { top:12px; right:16px; }
+        .mermaid-shell:fullscreen .mermaid-toolbar button { min-height:28px; min-width:32px; }
+        .mermaid-shell:fullscreen .mermaid-viewport { position:absolute; inset:48px 0 0; padding:0; display:flex; overscroll-behavior:none; }
+        .mermaid-shell:fullscreen .mermaid-stage { flex:none; margin:auto; }
         .mermaid-viewport { min-height:120px; overflow:auto; padding:4px 0 18px; cursor:grab; touch-action:none; }
         .mermaid-viewport.dragging { cursor:grabbing; }
         .mermaid-stage { width:max-content; min-width:0; transition:transform .12s ease-out,width .12s ease-out,height .12s ease-out; }
@@ -112,9 +121,9 @@ struct MarkdownRenderer {
           if(img.complete && !img.naturalWidth) showFailure();
         });
         const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6')];
-        const observer=new IntersectionObserver(entries=>{ const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>a.boundingClientRect.top-b.boundingClientRect.top); if(visible[0]) bridge?.postMessage({type:'heading',id:visible[0].target.id}); }, {rootMargin:'-5% 0px -78% 0px',threshold:[0,1]});
+        const observer=new IntersectionObserver(entries=>{ if(document.fullscreenElement) return; const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>a.boundingClientRect.top-b.boundingClientRect.top); if(visible[0]) bridge?.postMessage({type:'heading',id:visible[0].target.id}); }, {rootMargin:'-5% 0px -78% 0px',threshold:[0,1]});
         headings.forEach(h=>observer.observe(h));
-        let reportScroll=()=>bridge?.postMessage({type:'scroll',y:window.scrollY});
+        let reportScroll=()=>{ if(!document.fullscreenElement) bridge?.postMessage({type:'scroll',y:window.scrollY}); };
         let onScroll=()=>{ if(window.keenScrollFrame) return; window.keenScrollFrame=requestAnimationFrame(()=>{ window.keenScrollFrame=0; reportScroll(); }); };
         window.addEventListener('scroll',onScroll,{passive:true});
         const decodeAnchor=value=>{ try { return decodeURIComponent(value); } catch { return value; } };
@@ -142,6 +151,7 @@ struct MarkdownRenderer {
         let vimEnabled=false;
         let pendingGAt=0;
         document.addEventListener('keydown',event=>{
+          if(document.fullscreenElement) return;
           if(!vimEnabled || event.defaultPrevented || event.metaKey || event.altKey || event.isComposing) return;
           if(event.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
           const page=Math.max(220,window.innerHeight*.5);
@@ -240,30 +250,111 @@ struct MarkdownRenderer {
         stage.dataset.x = Math.max(0, (viewport.clientWidth - scaledWidth) / 2).toFixed(1);
         stage.dataset.y = '0';
         applyTransform(shell);
+        shell.querySelector('.mermaid-fullscreen').disabled = false;
       };
+      // WebKit scrolls the viewport natively, including two-axis trackpad momentum.
+      // Keep the SVG point under the pointer stationary as the stage changes size.
+      let expanded = null;
+      const fitScreen = () => {
+        const {shell, viewport, stage} = expanded;
+        // Scrollbars from the previous zoom must not shrink the next fit.
+        const {width, height} = viewport.getBoundingClientRect();
+        expanded.fitScale = Math.min(
+          Math.max(1, width - 32) / stage.dataset.naturalWidth,
+          Math.max(1, height - 32) / stage.dataset.naturalHeight
+        );
+        Object.assign(stage.dataset, {scale:expanded.fitScale, x:0, y:0});
+        applyTransform(shell);
+        viewport.scrollTo(0, 0);
+      };
+      window.keenDiagramGesture = (x, y, factor) => {
+        if (!expanded || document.fullscreenElement !== expanded.shell) return;
+        const {shell, viewport, stage, fitScale} = expanded;
+        const previous = Number(stage.dataset.scale);
+        if (factor === null && previous > fitScale * 1.01) return fitScreen();
+        const desired = factor === null ? Math.max(1, fitScale * 2) : previous * factor;
+        const scale = Math.max(fitScale, Math.min(Math.max(8, fitScale * 4), desired));
+        if (scale === previous) return;
+        const before = stage.getBoundingClientRect();
+        stage.dataset.scale = scale;
+        applyTransform(shell);
+        const after = stage.getBoundingClientRect();
+        viewport.scrollBy(after.left + (x - before.left) * scale / previous - x,
+                          after.top + (y - before.top) * scale / previous - y);
+      };
+      const toggleScreen = async (shell, viewport, stage, button) => {
+        if (document.fullscreenElement) return document.exitFullscreen();
+        if (expanded || !stage.dataset.naturalWidth) return;
+        expanded = {shell, viewport, stage, button, inline:{...stage.dataset},
+                    left:viewport.scrollLeft, top:viewport.scrollTop, pageY:window.scrollY};
+        try {
+          await shell.requestFullscreen();
+        } catch {
+          expanded = null;
+          button.title = '无法进入全屏，请重试';
+        }
+      };
+      document.addEventListener('fullscreenchange', () => {
+        if (!expanded) return;
+        const {shell, viewport, stage, button, inline, left, top, pageY} = expanded;
+        const active = document.fullscreenElement === shell;
+        button.title = active ? '退出全屏 (Esc)' : '全屏查看此图';
+        button.setAttribute('aria-label', button.title);
+        shell.querySelector('.mermaid-fit').title = active ? '适应屏幕' : '本页所有图适应宽度';
+        if (active) {
+          stage.style.transition = 'none';
+          fitScreen();
+        } else {
+          expanded = null;
+          Object.assign(stage.dataset, inline);
+          applyTransform(shell);
+          viewport.scrollTo(left, top);
+          window.scrollTo(0, pageY);
+          stage.style.removeProperty('transition');
+        }
+      });
+      window.addEventListener('resize', () => {
+        if (expanded && document.fullscreenElement === expanded.shell) fitScreen();
+      });
       window.keenMermaidZoom = (button, factor) => {
         const shell = button.closest('.mermaid-shell');
+        if (document.fullscreenElement === shell) {
+          const rect = expanded.viewport.getBoundingClientRect();
+          return window.keenDiagramGesture(rect.left + rect.width / 2, rect.top + rect.height / 2, factor);
+        }
         const stage = shell.querySelector('.mermaid-stage');
         stage.dataset.scale = Math.max(.25, Math.min(3, Number(stage.dataset.scale || 1) * factor)).toFixed(3);
         applyTransform(shell);
       };
-      window.keenMermaidFit = () => shells.forEach(fit);
+      window.keenMermaidFit = () => document.fullscreenElement ? fitScreen() : shells.forEach(fit);
 
       shells.forEach(shell => {
         const viewport = shell.querySelector('.mermaid-viewport');
         const stage = shell.querySelector('.mermaid-stage');
+        const button = shell.querySelector('.mermaid-fullscreen');
+        button.addEventListener('click', () => toggleScreen(shell, viewport, stage, button));
+        viewport.addEventListener('dblclick', event => {
+          if (document.fullscreenElement === shell) window.keenDiagramGesture(event.clientX, event.clientY, null);
+        });
         let drag = null;
         viewport.addEventListener('pointerdown', event => {
-          drag = { x:event.clientX, y:event.clientY, sx:Number(stage.dataset.x || 0), sy:Number(stage.dataset.y || 0) };
+          drag = { x:event.clientX, y:event.clientY, sx:Number(stage.dataset.x || 0), sy:Number(stage.dataset.y || 0),
+                   left:viewport.scrollLeft, top:viewport.scrollTop };
           viewport.classList.add('dragging'); viewport.setPointerCapture(event.pointerId);
         });
         viewport.addEventListener('pointermove', event => {
           if (!drag) return;
+          if (document.fullscreenElement === shell) {
+            viewport.scrollTo(drag.left + drag.x - event.clientX, drag.top + drag.y - event.clientY);
+            return;
+          }
           stage.dataset.x = drag.sx + event.clientX - drag.x;
           stage.dataset.y = drag.sy + event.clientY - drag.y;
           applyTransform(shell);
         });
-        viewport.addEventListener('pointerup', () => { drag = null; viewport.classList.remove('dragging'); });
+        const endDrag = () => { drag = null; viewport.classList.remove('dragging'); };
+        viewport.addEventListener('pointerup', endDrag);
+        viewport.addEventListener('lostpointercapture', endDrag);
       });
 
       (async () => {
@@ -322,8 +413,14 @@ private struct HTMLBuilder {
                 <section class="mermaid-shell">
                   <div class="mermaid-toolbar">
                     <button title="缩小" onclick="keenMermaidZoom(this,0.8)">−</button>
-                    <button title="本页所有图适应宽度" onclick="keenMermaidFit()">适应</button>
+                    <button class="mermaid-fit" title="本页所有图适应宽度" onclick="keenMermaidFit()">适应</button>
                     <button title="放大" onclick="keenMermaidZoom(this,1.25)">＋</button>
+                    <button class="mermaid-fullscreen" title="全屏查看此图" aria-label="全屏查看此图" disabled>
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path class="expand" d="M6 2H2V6 M10 2H14V6 M2 10V14H6 M10 14H14V10"/>
+                        <path class="contract" d="M2 6H6V2 M10 2V6H14 M2 10H6V14 M10 14V10H14"/>
+                      </svg>
+                    </button>
                   </div>
                   <div class="mermaid-viewport"><div class="mermaid-stage" data-scale="1" data-x="0" data-y="0"><div class="mermaid">\(escape(code.code))</div></div></div>
                 </section>
