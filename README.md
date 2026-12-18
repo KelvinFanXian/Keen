@@ -18,7 +18,10 @@ Keen 面向使用 Claude Code、Codex 等 Agent 开发软件的工程师。它�
 - 按需加载的 Markdown 文件树
 - 文件树以浅色 Git 标记显示未跟踪、新增、重命名、修改和冲突的 Markdown 文件，不修改仓库
 - 基于 Apple `swift-markdown` AST 的只读 HTML 渲染
-- GitHub 提示块与常用 Obsidian Callout，支持中文标题、嵌套与折叠
+- 可折叠的 YAML 文档属性、带回链的脚注、定义列表、双链和本地文档片段预览
+- 多列长文表格按内容分配空间，保留短列宽度，窄窗口内可横向滚动
+- GitHub 提示块、常用 Obsidian Callout 和三冒号提示容器，支持中文标题
+- 本地代码语法高亮和 PlantUML 图示
 - KaTeX 离线渲染行内和块级公式，详见[语法示例与兼容性清单](docs/MARKDOWN_COMPATIBILITY.md)
 - 支持 `<details>` 和 `<summary>` 嵌套折叠、`open` 默认展开，查找和大纲跳转时自动展开目标所在层级
 - H1～H6 文档大纲和双向章节定位

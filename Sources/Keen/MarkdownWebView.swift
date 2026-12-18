@@ -332,7 +332,10 @@ enum PageFindScript {
     static let source = #"""
     (() => {
       if (window.keenFind) return;
+      const colored = new Map();
       const clear = () => {
+        colored.forEach((children, code) => code.replaceChildren(...children));
+        colored.clear();
         document.querySelectorAll('mark[data-keen-find]').forEach(mark => {
           mark.replaceWith(document.createTextNode(mark.textContent || ''));
         });
@@ -348,6 +351,14 @@ enum PageFindScript {
           window.__keenFindQuery = query;
           if (query) {
             const root = document.querySelector('main') || document.body;
+            // Token spans must not turn a searchable line into unrelated words.
+            const needle = query.toLocaleLowerCase();
+            root.querySelectorAll('pre > code.hljs').forEach(code => {
+              const text = code.textContent;
+              if (!text.toLocaleLowerCase().includes(needle)) return;
+              colored.set(code, Array.from(code.childNodes));
+              code.textContent = text;
+            });
             const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
               acceptNode(node) {
                 if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
@@ -358,7 +369,6 @@ enum PageFindScript {
             });
             const nodes = [];
             while (walker.nextNode()) nodes.push(walker.currentNode);
-            const needle = query.toLocaleLowerCase();
             nodes.forEach(node => {
               const text = node.nodeValue || '';
               const lower = text.toLocaleLowerCase();

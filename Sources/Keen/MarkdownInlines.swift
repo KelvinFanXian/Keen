@@ -7,10 +7,27 @@ struct MathExpression {
     let display: Bool
 }
 
-// Read TeX from the original bytes, before cmark consumes escapes or turns
-// operators into emphasis. Reparse a masked copy only when a formula matches.
-struct MarkdownMath {
-    private(set) var expressions: [String: MathExpression] = [:]
+enum InlineToken {
+    case math(MathExpression)
+    case footnote(String)
+    case wiki(String, String?, embed: Bool)
+    case url(String)
+    case mark(String), sub(String), sup(String)
+
+    var original: String {
+        switch self {
+        case .math(let value): value.original
+        case .footnote(let label): "[^\(label)]"
+        case .wiki(let path, let name, _): name ?? path
+        case .url(let text), .mark(let text), .sub(let text), .sup(let text): text
+        }
+    }
+}
+
+// Mask inline extensions before cmark consumes their delimiters, keeping
+// cmark's own boundaries for links, code, HTML and block structure.
+struct MarkdownInlines {
+    private(set) var expressions: [String: InlineToken] = [:]
     private var originalLines: [Int] = []
 
     func sourceLine(_ line: Int) -> Int {
@@ -18,7 +35,9 @@ struct MarkdownMath {
     }
 
     mutating func prepare(_ source: String, document: Document) -> String? {
-        guard source.contains("$") || source.contains("\\(") || source.contains("\\[") else { return nil }
+        guard source.contains("$") || source.contains("\\(") || source.contains("\\[") ||
+                source.contains("[[") || source.contains("==") || source.contains("^") ||
+                source.contains("~") || source.contains("://") || source.contains("www.") else { return nil }
         let bytes = Array(source.utf8)
         var lines = [0]
         for i in bytes.indices where bytes[i] == 10 { lines.append(i + 1) }
@@ -37,7 +56,15 @@ struct MarkdownMath {
             let limit = offset(range.upperBound)
             guard start >= copied, start < limit else { return }
             let slice = bytes[start..<limit]
-            guard slice.contains(36) || slice.contains(92), let text = String(bytes: slice, encoding: .utf8) else { return }
+            guard slice.contains(where: { byte in
+                switch byte {
+                case 36, 92, 91, 61, 94, 126, 58, 119: true
+                default: false
+                }
+            }),
+                  let text = String(bytes: slice, encoding: .utf8),
+                  text.contains("$") || text.contains("\\") || text.contains("[[") || text.contains("==") ||
+                    text.contains("^") || text.contains("~") || text.contains("://") || text.contains("www.") else { return }
             var previous = text.startIndex
             var line = range.lowerBound.line
             for (span, expression) in Self.matches(in: text, quoteDepth: depth) {
@@ -90,8 +117,60 @@ struct MarkdownMath {
         return String(decoding: output, as: UTF8.self)
     }
 
-    private static func matches(in text: String, quoteDepth: Int) -> [(Range<String.Index>, MathExpression)] {
+    private static func matches(in text: String, quoteDepth: Int) -> [(Range<String.Index>, InlineToken)] {
+        var result: [(Range<String.Index>, InlineToken)] = []
+        var start = text.startIndex
+        func scan(to end: String.Index) {
+            guard start < end else { return }
+            let pattern = /\\.|!?\[\[[^\[\]\r\n]+\]\]|\[\^[^\]\s]+\]|(?:https?:\/\/|www\.)[^\s<>"，。；：！？、（）【】《》“”]+|==[^=\r\n]+==|~[^\s~]+~|\^[^\s\^]+\^/
+            for match in text[start..<end].matches(of: pattern) {
+                let raw = match.0
+                let span = match.range
+                let before = text[..<span.lowerBound].last
+                let after = text[span.upperBound...].first
+                switch raw.first {
+                case "\\": continue
+                case "[" where raw.hasPrefix("[^"):
+                    result.append((span, .footnote(String(raw.dropFirst(2).dropLast()))))
+                case "[", "!":
+                    let embed = raw.first == "!"
+                    let parts = raw.dropFirst(embed ? 3 : 2).dropLast(2)
+                        .split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                    guard let path = parts.first, !path.isEmpty else { continue }
+                    result.append((span, .wiki(path, parts.count == 2 ? parts[1] : nil, embed: embed)))
+                case "=":
+                    let body = raw.dropFirst(2).dropLast(2)
+                    guard before != "=", after != "=", body.first?.isWhitespace == false,
+                          body.last?.isWhitespace == false else { continue }
+                    result.append((span, .mark(String(body))))
+                case "~", "^":
+                    guard let before, before.isLetter || before.isNumber || before == ")", after != raw.first else { continue }
+                    let body = String(raw.dropFirst().dropLast())
+                    result.append((span, raw.first == "~" ? .sub(body) : .sup(body)))
+                default:
+                    if let before, before.isASCII && (before.isLetter || before.isNumber || before == "@") { continue }
+                    var address = raw
+                    while let last = address.last, ".,;:!?".contains(last) ||
+                            (last == ")" && !address.contains("(")) || (last == "]" && !address.contains("[")) {
+                        address = address.dropLast()
+                    }
+                    result.append((address.startIndex..<address.endIndex, .url(String(address))))
+                }
+            }
+        }
+        for (span, formula) in mathMatches(in: text, quoteDepth: quoteDepth) {
+            scan(to: span.lowerBound)
+            result.append((span, .math(formula)))
+            start = span.upperBound
+        }
+        scan(to: text.endIndex)
+        return result
+    }
+
+    private static func mathMatches(in text: String, quoteDepth: Int) -> [(Range<String.Index>, MathExpression)] {
         var result: [(Range<String.Index>, MathExpression)] = []
+        guard text.contains("$") || text.contains("\\") else { return [] }
         var pending: (close: String, start: String.Index, body: String.Index)?
         for match in text.matches(of: /\\\\|\\\$|\\[()\[\]]|\$\$?|\R/) {
             let delimiter = String(match.0)

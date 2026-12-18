@@ -3,22 +3,15 @@ import Markdown
 
 struct MarkdownRenderer {
     func render(source: String, baseURL: URL) -> RenderedDocument {
-        let options: ParseOptions = [.parseBlockDirectives, .parseSymbolLinks]
-        var document = Document(parsing: source, options: options)
-        var math = MarkdownMath()
-        let masked = math.prepare(source, document: document)
-        if let masked {
-            document = Document(parsing: masked, options: options)
-        }
-        let lines = source.contains("[!") ? (masked ?? source).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) : []
-        var builder = HTMLBuilder(baseURL: baseURL, math: math, calloutLines: lines)
-        let body = builder.render(document)
-        let mermaidScript = builder.hasMermaid ? Self.vendor("mermaid.min", "js") : nil
-        let html = Self.page(body: body, mermaidScript: mermaidScript, hasMath: builder.hasMath)
+        var builder = HTMLBuilder(baseURL: baseURL)
+        let body = builder.renderSource(source)
+        let resources = builder.resources
+        let mermaidScript = resources.mermaid ? Self.vendor("mermaid.min", "js") : nil
+        let html = Self.page(body: body, mermaidScript: mermaidScript, resources: resources)
         return RenderedDocument(html: html, headings: builder.headings)
     }
 
-    private static func vendor(_ name: String, _ ext: String) -> String? {
+    static func vendor(_ name: String, _ ext: String) -> String? {
         let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "vendor")
             ?? Bundle.module.url(forResource: name, withExtension: ext)
         guard let url else { return nil }
@@ -48,7 +41,7 @@ struct MarkdownRenderer {
         """
     }()
 
-    private static func page(body: String, mermaidScript: String?, hasMath: Bool) -> String {
+    private static func page(body: String, mermaidScript: String?, resources: MarkdownResources) -> String {
         let mermaidRuntime = mermaidScript.map {
             "<script>\($0)</script><script>\(mermaidBootstrap)</script>"
         } ?? ""
@@ -149,11 +142,71 @@ struct MarkdownRenderer {
         .task-list > li { display:grid; grid-template-columns:22px minmax(0,1fr); align-items:start; margin:.28em 0; }
         .task-list > li > input { margin:.56em 0 0 1px; accent-color:var(--link); }
         .task-list > li > p { margin:0; }
+        \(MarkdownResources.styles)
         </style></head>
         <body><main>\(body)</main>
-        \(hasMath ? mathRuntime : "")
+        \(resources.math ? mathRuntime : "")
+        \(resources.runtime)
         <script>
         const bridge = window.webkit?.messageHandlers?.keen;
+        // Preserve the compact columns from the inventory layout. If more than
+        // one column contains prose, share the extra width across those columns.
+        document.querySelectorAll('table.wide-detail-table').forEach(table => {
+          const headers = Array.from(table.tHead.rows[0].cells);
+          const last = headers.length - 1;
+          const widths = headers.map((_, i) => i === 0 ? 200 : i === last ? 360 : 120);
+          const demand = headers.map(() => 0);
+          for (const row of table.tBodies[0].rows) {
+            for (const cell of row.cells) {
+              const i = cell.cellIndex;
+              const text = cell.textContent.trim().slice(0, 240);
+              const units = text.length + (text.match(/[^\\x00-\\x7f]/g) || []).length;
+              demand[i] = Math.max(demand[i], units);
+            }
+          }
+          if (!demand.some((value, i) => i !== last && value >= 40)) return;
+          const weights = demand.map((value, i) => {
+            if (i !== last && value < 40) return 0;
+            widths[i] = Math.max(widths[i], 260);
+            return Math.pow(Math.min(value, 320), .7);
+          });
+          const min = widths.reduce((a,b) => a+b);
+          table.style.minWidth = min + 'px';
+          // WebKit ignores mixed percentage/pixel calc() on fixed-layout table cells.
+          let previous;
+          const distribute = width => {
+            if (width === previous || !width) return;
+            previous = width;
+            // Reserve compact cells and any column that hits its minimum,
+            // then split the remaining space in proportion to text length.
+            const result = widths.slice();
+            let free = Math.max(width, min);
+            let active = [];
+            weights.forEach((weight, i) => {
+              if (weight) active.push(i);
+              else free -= widths[i];
+            });
+            while (active.length) {
+              const unit = free / active.reduce((sum, i) => sum + weights[i], 0);
+              const next = active.filter(i => {
+                if (weights[i] * unit >= widths[i]) return true;
+                free -= widths[i];
+                return false;
+              });
+              if (next.length === active.length) {
+                next.forEach(i => result[i] = Math.floor(unit * weights[i]));
+                break;
+              }
+              active = next;
+            }
+            headers.slice(0, last).forEach((cell, i) => {
+              if (weights[i]) cell.style.width = result[i] + 'px';
+            });
+          };
+          const wrap = table.parentElement;
+          new ResizeObserver(([entry]) => distribute(entry.contentRect.width)).observe(wrap);
+          distribute(wrap.clientWidth);
+        });
         document.querySelectorAll('pre').forEach(pre => { const button=document.createElement('button'); button.className='copy-code'; button.textContent='复制'; button.onclick=()=>navigator.clipboard.writeText(pre.querySelector('code')?.innerText||''); pre.appendChild(button); });
         document.querySelectorAll('img[data-remote-image]').forEach(img=>{
           const showFailure=()=>{
@@ -171,7 +224,7 @@ struct MarkdownRenderer {
           img.addEventListener('error',showFailure,{once:true});
           if(img.complete && !img.naturalWidth) showFailure();
         });
-        const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6')];
+        const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(h=>!h.closest('.md-embed,.footnotes'));
         const observer=new IntersectionObserver(entries=>{ if(document.fullscreenElement) return; const visible=entries.filter(e=>e.isIntersecting).sort((a,b)=>a.boundingClientRect.top-b.boundingClientRect.top); if(visible[0]) bridge?.postMessage({type:'heading',id:visible[0].target.id}); }, {rootMargin:'-5% 0px -78% 0px',threshold:[0,1]});
         headings.forEach(h=>observer.observe(h));
         let reportScroll=()=>{ if(!document.fullscreenElement) bridge?.postMessage({type:'scroll',y:window.scrollY}); };
@@ -201,7 +254,7 @@ struct MarkdownRenderer {
           if(href.startsWith('#')){
             event.preventDefault();
             const id=window.keenScrollTo(decodeAnchor(href.slice(1)));
-            if(id) bridge?.postMessage({type:'heading',id});
+            if(id && headings.includes(document.getElementById(id))) bridge?.postMessage({type:'heading',id});
           } else if(!href.startsWith('//') && !/^[a-z][a-z0-9+.-]*:/i.test(href)){
             event.preventDefault();
             bridge?.postMessage({type:'localLink',href,scrollY:window.scrollY});
@@ -488,12 +541,79 @@ private enum DisclosurePart {
 
 private struct HTMLBuilder {
     let baseURL: URL
-    let math: MarkdownMath
-    let calloutLines: [Substring]
+    var resources = MarkdownResources()
+    var prefix = ""
+    var relativeFolder = ""
+    var inlines = MarkdownInlines()
+    var calloutLines: [Substring] = []
     var insideCallout = false
-    var hasMath = false
     var headings: [HeadingItem] = []
-    var hasMermaid = false
+    var notes = Footnotes()
+
+    mutating func renderSource(_ input: String, section: String? = nil) -> String {
+        let blocks = MarkdownBlocks(input)
+        notes.definitions = blocks.definitions
+        var html = ""
+        if !blocks.properties.isEmpty {
+            let values = blocks.properties.map { "<dt>\(escape($0[0]))</dt><dd>\(escape($0[1]))</dd>" }.joined()
+            html = "<details class=\"frontmatter\"><summary>文档属性 · \(blocks.properties.count)</summary><dl>\(values)</dl></details>"
+        }
+        let content = renderMarkdown(blocks.source, section: section)
+        if section != nil && content.isEmpty { return "" }
+        html = section == nil ? html + content : content
+        if !blocks.labels.isEmpty {
+            if section == nil {
+                for label in blocks.labels { _ = notes.number(for: label) }
+            }
+            let bodies = notes.order.map { label in
+                var child = HTMLBuilder(baseURL: baseURL, resources: resources, prefix: prefix + "fn-\(notes.number(for: label))-", relativeFolder: relativeFolder)
+                return child.renderMarkdown(blocks.definitions[label]!)
+            }
+            if !bodies.isEmpty { html += notes.section(bodies, prefix: prefix) }
+        }
+        return html
+    }
+
+    mutating func renderMarkdown(_ source: String, section: String? = nil) -> String {
+        let options: ParseOptions = [.parseBlockDirectives, .parseSymbolLinks]
+        var document = Document(parsing: source, options: options)
+        let masked = inlines.prepare(source, document: document)
+        if let masked { document = Document(parsing: masked, options: options) }
+        if source.contains("[!") {
+            calloutLines = (masked ?? source).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        }
+        guard let section else { return render(document) }
+        // Select whole sibling blocks rather than slicing already-rendered HTML.
+        var start: Int?
+        var level = 0
+        var end = document.childCount
+        for (index, block) in document.children.enumerated() {
+            guard let heading = block as? Heading else { continue }
+            if start != nil {
+                if heading.level <= level { end = index; break }
+                continue
+            }
+            let info = headingInfo(heading)
+            if info.slug == section || info.title == section {
+                start = index
+                level = heading.level
+            }
+        }
+        guard let start else { return "" }
+        usedSlugs.removeAll()
+        return renderChildren(document, skipping: start, limit: end - start)
+    }
+
+    private mutating func headingInfo(_ heading: Heading) -> (title: String, slug: String, suffix: String?) {
+        var title = plainText(heading)
+        if heading.childCount > 0, let text = heading.child(at: heading.childCount - 1) as? Markdown.Text,
+           let match = text.string.firstMatch(of: /[ \t]+\{#([\p{L}\p{N}_.:-]+)\}$/) {
+            title.removeLast(match.0.count)
+            return (title, uniqueSlug(title, explicit: String(match.1)), String(match.0))
+        }
+        return (title, uniqueSlug(title), nil)
+    }
+
     private var usedSlugs: [String: Int] = [:]
 
     mutating func render(_ markup: any Markup) -> String {
@@ -501,12 +621,19 @@ private struct HTMLBuilder {
         case let document as Document:
             return renderChildren(document)
         case let heading as Heading:
-            let title = plainText(heading)
-            let slug = uniqueSlug(title)
-            let line = math.sourceLine(heading.range?.lowerBound.line ?? 1)
+            let info = headingInfo(heading)
+            let title = info.title
+            let slug = prefix + info.slug
+            var content = renderChildren(heading)
+            if let suffix = info.suffix, content.hasSuffix(suffix) { content.removeLast(suffix.count) }
+            let line = inlines.sourceLine(heading.range?.lowerBound.line ?? 1)
             headings.append(HeadingItem(id: slug, title: title, level: heading.level, line: line))
-            return "<h\(heading.level) id=\"\(escapeAttribute(slug))\">\(renderChildren(heading))</h\(heading.level)>"
+            return "<h\(heading.level) id=\"\(escapeAttribute(slug))\">\(content)</h\(heading.level)>"
         case let paragraph as Paragraph:
+            if let list = renderDefinitions(paragraph) { return list }
+            if paragraph.childCount == 1, let text = paragraph.child(at: 0) as? Markdown.Text,
+               case let .wiki(path, alias, true) = inlines.expressions[text.string],
+               let preview = embedDocument(path, alias: alias) { return preview }
             return "<p>\(renderChildren(paragraph))</p>"
         case let text as Markdown.Text:
             return renderText(text.string)
@@ -526,7 +653,7 @@ private struct HTMLBuilder {
                 return renderFormula(MathExpression(tex: code.code, original: code.code, display: true))
             }
             if code.language?.lowercased() == "mermaid" {
-                hasMermaid = true
+                resources.mermaid = true
                 return """
                 <section class="mermaid-shell">
                   <div class="mermaid-toolbar">
@@ -544,13 +671,22 @@ private struct HTMLBuilder {
                 </section>
                 """
             }
+            if let name = code.language?.lowercased().split(separator: " ").first {
+                if ["plantuml", "puml"].contains(name), MarkdownResources.canRenderUML(code.code) {
+                    resources.plantUML = true
+                    return "<figure class=\"plantuml\"><pre><code>\(escape(code.code))</code></pre></figure>"
+                }
+                if !["text", "txt", "plaintext", "math", "plantuml", "puml"].contains(name) {
+                    resources.highlight = true
+                }
+            }
             let language = code.language.map { " class=\"language-\(escapeAttribute($0))\"" } ?? ""
             return "<pre><code\(language)>\(escape(code.code))</code></pre>"
         case let quote as BlockQuote:
             if let callout = renderCallout(quote) { return callout }
             return "<blockquote>\(renderChildren(quote))</blockquote>"
         case let link as Markdown.Link:
-            let href = link.destination.map(escapeAttribute) ?? ""
+            let href = link.destination.map { escapeAttribute(destination($0)) } ?? ""
             return "<a href=\"\(href)\">\(renderChildren(link))</a>"
         case let image as Markdown.Image:
             let source = image.source.flatMap(safeImageSource)
@@ -592,6 +728,7 @@ private struct HTMLBuilder {
         case let html as HTMLBlock:
             return "<pre><code>\(escape(html.rawHTML))</code></pre>"
         case let html as InlineHTML:
+            if html.rawHTML.lowercased().wholeMatch(of: /<br[ \t]*\/?>/) != nil { return "<br>" }
             return escape(html.rawHTML)
         default:
             return renderChildren(markup)
@@ -643,26 +780,99 @@ private struct HTMLBuilder {
     }
 
     private mutating func renderFormula(_ expression: MathExpression) -> String {
-        hasMath = true
+        resources.math = true
         let style = expression.display ? "keen-math math-display" : "keen-math"
         return "<span class=\"\(style)\" data-tex=\"\(escapeAttribute(expression.tex))\">\(escape(expression.original))</span>"
     }
 
     private mutating func renderText(_ value: String) -> String {
         let escaped = escape(value)
-        guard !math.expressions.isEmpty else { return escaped }
+        guard !inlines.expressions.isEmpty else { return escaped }
         return escaped.replacing(/[\u{F0000}-\u{FFFFD}]/) { match in
-            guard let expression = math.expressions[String(match.0)] else { return String(match.0) }
-            return renderFormula(expression)
+            guard let expression = inlines.expressions[String(match.0)] else { return String(match.0) }
+            switch expression {
+            case .math(let math): return renderFormula(math)
+            case .footnote(let label): return notes.reference(label, prefix: prefix) ?? escape(expression.original)
+            case .mark(let text): return "<mark>\(escape(text))</mark>"
+            case .sub(let text): return "<sub>\(escape(text))</sub>"
+            case .sup(let text): return "<sup>\(escape(text))</sup>"
+            case .url(let url):
+                let target = url.hasPrefix("www.") ? "https://" + url : url
+                guard URLComponents(string: target)?.host?.isEmpty == false else { return escape(url) }
+                return "<a href=\"\(escapeAttribute(target))\">\(escape(url))</a>"
+            case .wiki(let path, let name, let embed):
+                guard isLocalPath(path) else { return escape(expression.original) }
+                if embed, let url = LocalImageResource.url(for: path, relativeTo: baseURL) {
+                    let width = name.flatMap(Int.init).flatMap { (1...4096).contains($0) ? " width=\"\($0)\"" : nil } ?? ""
+                    return "<img src=\"\(escapeAttribute(url.absoluteString))\" alt=\"\(escapeAttribute(path))\"\(width)>"
+                }
+                return "<a href=\"\(escapeAttribute(destination(path)))\">\(escape(name ?? path))</a>"
+            }
         }
     }
 
-    private mutating func renderChildren(_ markup: any Markup, skipping count: Int = 0) -> String {
+    private func destination(_ path: String) -> String {
+        if path.hasPrefix("#") { return "#" + prefix + path.dropFirst() }
+        return isLocalPath(path) ? relativeFolder + path : path
+    }
+
+    private func isLocalPath(_ path: String) -> Bool {
+        !path.hasPrefix("/") && !path.contains("\\") && URLComponents(string: path)?.scheme == nil
+            && !path.contains(where: { $0.isNewline || $0 == "\t" })
+    }
+
+    private mutating func embedDocument(_ path: String, alias: String?) -> String? {
+        // Only expand a standalone, local Markdown link. A preview may link
+        // to another file, but never starts another round of disk reads.
+        guard prefix.isEmpty, resources.embeds < 8, isLocalPath(path), !path.hasPrefix("#"),
+              !(path.removingPercentEncoding ?? path).split(separator: "/").contains(".."),
+              let resolved = DocumentLinkResolver.resolve(path, relativeTo: baseURL.appendingPathComponent("index.md")),
+              resolved.fileURL.resolvingSymlinksInPath().path.hasPrefix(baseURL.resolvingSymlinksInPath().path + "/"),
+              let info = try? resolved.fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              info.isRegularFile == true, let size = info.fileSize, size <= 1_048_576,
+              let source = try? String(contentsOf: resolved.fileURL, encoding: .utf8) else { return nil }
+        resources.embeds += 1
+        let id = "embed-\(resources.embeds)-"
+        let folder = resolved.fileURL.deletingLastPathComponent()
+        let relative = folder.pathComponents.dropFirst(baseURL.standardizedFileURL.pathComponents.count)
+        var child = HTMLBuilder(baseURL: folder, resources: resources, prefix: id,
+                                relativeFolder: relative.map { $0 + "/" }.joined())
+        let body = child.renderSource(source, section: resolved.headingID)
+        guard !body.isEmpty else { return nil }
+        return "<section class=\"md-embed\"><a href=\"\(escapeAttribute(path))\">\(escape(alias ?? path))</a>\(body)</section>"
+    }
+
+    private mutating func renderDefinitions(_ paragraph: Paragraph) -> String? {
+        guard paragraph.childCount >= 3 else { return nil }
+        let lines = paragraph.children.split(whereSeparator: { $0 is SoftBreak || $0 is LineBreak })
+        guard lines.count > 1, lines.dropFirst().allSatisfy({ line in
+            (line.first as? Markdown.Text)?.string.prefixMatch(of: /^:[ \t]+/) != nil
+        }) else { return nil }
+        let term = lines[0].map { render($0) }.joined()
+        var html = "<dl><dt>\(term)</dt>"
+        for line in lines.dropFirst() {
+            let content = line.map { render($0) }.joined().dropFirst().drop(while: \.isWhitespace)
+            html += "<dd>\(content)</dd>"
+        }
+        return html + "</dl>"
+    }
+
+    private mutating func renderChildren(_ markup: any Markup, skipping count: Int = 0, limit: Int = .max) -> String {
         // A disclosure cannot cross a list item or blockquote boundary.
         // Keep unmatched openers as source so they never hide later sections.
         var pending: [(index: Int, opening: String, summary: String?)] = []
+        var keyboards: [Int] = []
         var chunks: [String] = []
-        for child in markup.children.dropFirst(count) {
+        for child in markup.children.dropFirst(count).prefix(limit) {
+            if let html = child as? InlineHTML {
+                if html.rawHTML.lowercased() == "<kbd>" {
+                    keyboards.append(chunks.count)
+                } else if html.rawHTML.lowercased() == "</kbd>", let index = keyboards.popLast() {
+                    chunks[index] = "<kbd>"
+                    chunks.append("</kbd>")
+                    continue
+                }
+            }
             guard let block = child as? HTMLBlock, let parts = DisclosurePart.parse(block.rawHTML) else {
                 chunks.append(render(child))
                 continue
@@ -722,24 +932,31 @@ private struct HTMLBuilder {
 
     private func plainText(_ markup: any Markup) -> String {
         if let text = markup as? Markdown.Text {
-            guard !math.expressions.isEmpty else { return text.string }
-            return text.string.replacing(/[\u{F0000}-\u{FFFFD}]/) { math.expressions[String($0.0)]?.original ?? String($0.0) }
+            guard !inlines.expressions.isEmpty else { return text.string }
+            return text.string.replacing(/[\u{F0000}-\u{FFFFD}]/) { inlines.expressions[String($0.0)]?.original ?? String($0.0) }
         }
         if let code = markup as? InlineCode { return code.code }
         if let symbol = markup as? SymbolLink { return symbol.destination ?? "" }
         return markup.children.map(plainText).joined()
     }
 
-    private mutating func uniqueSlug(_ value: String) -> String {
+    private mutating func uniqueSlug(_ value: String, explicit: String? = nil) -> String {
         let scalars = value.lowercased().unicodeScalars.map { scalar -> Character in
             CharacterSet.alphanumerics.contains(scalar) || scalar.value > 127 ? Character(String(scalar)) : "-"
         }
-        var base = String(scalars).replacingOccurrences(of: "-+", with: "-", options: .regularExpression)
+        var base = explicit ?? String(scalars).replacingOccurrences(of: "-+", with: "-", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         if base.isEmpty { base = "section" }
-        let count = usedSlugs[base, default: 0]
+        var count = usedSlugs[base, default: 0]
+        var candidate = count == 0 ? base : "\(base)-\(count)"
+        while usedSlugs[candidate] != nil ||
+                (!notes.definitions.isEmpty && candidate.wholeMatch(of: /fn(?:-\d+|ref-\d+-\d+)/) != nil) {
+            count += 1
+            candidate = "\(base)-\(count)"
+        }
         usedSlugs[base] = count + 1
-        return count == 0 ? base : "\(base)-\(count)"
+        usedSlugs[candidate] = max(1, usedSlugs[candidate, default: 0])
+        return candidate
     }
 
     private func escape(_ value: String) -> String {
