@@ -58,3 +58,9 @@ Vim 键位是可选的“焦点内导航层”：正文 WebView 获得焦点且�
 - [ER 分组](https://mermaid.js.org/syntax/entityRelationshipDiagram.html#subgraphs)、[流程图子图与方向](https://mermaid.js.org/syntax/flowchart.html#direction-in-subgraphs)、图内配置优先。与 [Codex 的围栏预览](https://github.com/openai/codex/blob/main/codex-rs/tui/src/markdown_render.rs) 一样，保留文档里的 Mermaid 源文。布局由本地 Mermaid 12.3.0 负责，无需改动 Markdown 解析器。
 
 2026-12-18 离屏验证见[可打开的样例](UI_MERMAID_SAMPLE.md)。另抽查 48 份技术文档的 177 个 Mermaid 围栏，156 个原样交给 Mermaid。对其余 21 个分别用原配置与新配置绘制，节点文本、标签和连线数量一致。这一检查不覆盖所有图的视觉效果。
+
+## D-010：密集的 ER 关系可以单独追踪
+
+保留 D-009 的表格分组和 [Mermaid 关系基数](https://mermaid.js.org/syntax/entityRelationshipDiagram.html)。长线根据跨度增加留白，优先用曲线呈现走势。相近、共用端点或同名的线优先分配不同颜色，颜色只用于辨认，关系多时允许复用。参考 [React Flow 的 interactionWidth](https://reactflow.dev/api-reference/types/edge) 加宽透明响应区，保持可见线条纤细。
+
+悬停关联两端，点击锁定一条关系。锁定后沿源文顺序移动亮点，方向不代表外键指向或数据流向。系统要求减少动态效果时只高亮。流程图继续使用原有布局和配色。

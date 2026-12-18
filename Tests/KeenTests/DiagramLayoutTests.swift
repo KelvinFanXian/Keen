@@ -126,4 +126,62 @@ func webViewKeepsERFamiliesAndFlowBranchesTogether() async throws {
       """#) as? [String: Bool]
     let checks = try #require(result)
     #expect(checks.filter { !$0.value }.isEmpty, "\(checks)")
+
+    let tracing = try await view.evaluateJavaScript(#"""
+      (() => {
+        const svg = document.querySelector('.mermaid svg.erDiagram');
+        const viewport = svg.closest('.mermaid-viewport');
+        const paths = [...svg.querySelectorAll('path.relationshipLine')];
+        const labels = [...svg.querySelectorAll('g.edgeLabel .label[data-id]')];
+        const repeated = labels.filter(el => el.textContent.trim() === 'task_code');
+        const pathFor = label => paths.find(p => p.dataset.id === label.dataset.id);
+        const color = label => getComputedStyle(pathFor(label)).stroke;
+        const selected = () => svg.querySelector('path.relationshipLine.keen-selected');
+        const geometry = () => JSON.stringify(paths.map(p =>
+          ['d','marker-start','marker-end'].map(key => p.getAttribute(key))));
+        const original = geometry();
+        const send = (el, type, x = 0) => el.dispatchEvent(new PointerEvent(type, {bubbles:true, clientX:x}));
+        // Synthetic events have no system pointer. Simulate release on the capturing viewport.
+        viewport.setPointerCapture = () => {};
+        const click = el => { send(el, 'pointerdown'); send(viewport, 'pointerup'); };
+        const tests = {
+          colors: repeated.length === 4 && new Set(repeated.map(color)).size === 4,
+          match: repeated.every(l => getComputedStyle(l.querySelector('p')).color === color(l)),
+          isolated: !document.querySelector('svg.flowchart .keen-er-part'),
+          curved: paths.some(p => p.getAttribute('d').includes(' C')),
+          still: !svg.querySelector('.keen-er-pulse'),
+          targets: svg.querySelectorAll('.keen-er-hit').length === paths.length
+        };
+        const label = repeated.find(l => pathFor(l).dataset.id.includes('CHANGE_LINE'));
+        send(label.querySelector('p'), 'pointermove');
+        const frames = [...svg.querySelectorAll('g.node.keen-end .keen-er-frame')];
+        tests.hover = selected() === pathFor(label) && frames.length === 2 &&
+          ['TASK','CHANGE_LINE'].every(id => frames.some(r => r.parentNode.id.includes('-' + id + '-'))) &&
+          frames.every(r => getComputedStyle(r).stroke === color(label));
+        click(label);
+        send(viewport, 'pointerleave');
+        send(paths[0], 'pointermove');
+        const pulse = svg.querySelector('.keen-er-pulse');
+        tests.lock = selected() === pathFor(label) && pulse?.getAttribute('d') === selected().getAttribute('d');
+        tests.motion = matchMedia('(prefers-reduced-motion:reduce)').matches
+          ? getComputedStyle(pulse).display === 'none'
+          : getComputedStyle(pulse).animationName === 'keen-trace';
+        tests.crossings = getComputedStyle(svg.querySelector('.keen-er-halo')).visibility === 'hidden';
+        send(viewport, 'pointerdown', 12);
+        send(viewport, 'pointermove', 25);
+        send(viewport, 'pointerup', 25);
+        tests.drag = selected() === pathFor(label);
+        click(viewport);
+        tests.clear = !selected() && !svg.querySelector('.keen-er-frame, .keen-er-pulse');
+        send(svg.querySelector('.keen-er-hit'), 'pointermove');
+        tests.hit = !!selected() && !svg.querySelector('.keen-er-pulse');
+        send(pathFor(labels.find(l => l.textContent.includes('上一版'))), 'pointermove');
+        tests.self = svg.querySelectorAll('.keen-er-frame').length === 1;
+        send(viewport, 'pointerleave');
+        tests.leave = !selected() && geometry() === original;
+        return tests;
+      })()
+      """#) as? [String: Bool]
+    let traceChecks = try #require(tracing)
+    #expect(traceChecks.filter { !$0.value }.isEmpty, "\(traceChecks)")
 }

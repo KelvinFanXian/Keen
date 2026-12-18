@@ -46,6 +46,8 @@ KeenApp
 
 图表布局在 `diagram-layout.js` 中处理。Markdown 围栏仍由 swift-markdown 读取，Keen 从 Mermaid 的 `getDiagramFromText` 获取节点与关系，只对渲染副本添加 ELK 参数。每张图单独配置，在同一页面串行解析和绘制，避免展开折叠块时共享配置相互影响。预处理失败或试排失败时使用原图重试。升级 Mermaid 时应重新验证 `db.getData()` 中的基数、字段、别名和箭头类型，以及实际 SVG 坐标。
 
+仅对 Mermaid 生成的 ER 图运行 `diagram-relations.js`。按路径和标签的 `data-id` 关联两端实体，不能用重复的字段名推断端点。读取 ELK 路径的 `data-points`，在表格间的空白区绘制三次贝塞尔曲线，行内保留原通道。随路径移动标签和表格，更新 SVG 的 viewBox 后再测量适应比例。分组、非单调路线和缺少几何数据的图保留原走线。Mermaid 升级时同时核对这些 SVG 属性及标记方向。
+
 ## 当前技术债务
 
 - Security-Scoped Bookmark 尚未持久化。

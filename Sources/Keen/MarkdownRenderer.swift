@@ -110,6 +110,33 @@ struct MarkdownRenderer {
         .mermaid .node rect { rx:12px; ry:12px; }
         .mermaid .nodeLabel { line-break:strict; word-break:normal; }
         .mermaid .nodeLabel p { display:inline-block; max-width:100%; text-align:left; }
+        .mermaid path.keen-er-hit, .mermaid path.keen-er-accent { fill:none !important; vector-effect:non-scaling-stroke; }
+        .mermaid path.keen-er-hit { stroke:transparent !important; stroke-width:10px !important; pointer-events:stroke; cursor:pointer; }
+        .mermaid path.keen-er-halo, .mermaid path.keen-er-pulse {
+          fill:none !important; stroke:var(--bg) !important; vector-effect:non-scaling-stroke; pointer-events:none;
+        }
+        .mermaid path.keen-er-halo { stroke-width:3.5px !important; }
+        .mermaid path.keen-er-pulse {
+          stroke-width:1.6px !important; stroke-linecap:round; stroke-dasharray:8 40 !important;
+          animation:keen-trace .85s linear infinite;
+        }
+        @keyframes keen-trace { to { stroke-dashoffset:-48; } }
+        @media (prefers-reduced-motion:reduce) { .mermaid .keen-er-pulse { display:none; animation:none; } }
+        .mermaid path.keen-er-accent { stroke-width:1.35px !important; pointer-events:none; }
+        .mermaid path.keen-er-part { stroke:var(--relation) !important; }
+        .mermaid path.keen-er-accent.keen-selected { stroke-width:3px !important; }
+        .mermaid .keen-er-part { cursor:pointer; }
+        .mermaid .keen-er-part .labelBkg { background:var(--bg,white) !important; }
+        .mermaid .keen-er-part .labelBkg * { color:var(--relation) !important; }
+        .mermaid .keen-tracing .keen-er-halo { visibility:hidden; }
+        .mermaid .keen-tracing .keen-er-part:not(.keen-selected) { opacity:.15; }
+        .mermaid .keen-selected .labelBkg { background:var(--relation) !important; }
+        .mermaid .keen-selected .labelBkg * { color:white !important; }
+        .mermaid .keen-end .label.name * { color:var(--trace) !important; }
+        .mermaid .node rect.keen-er-frame {
+          rx:0; ry:0; fill:none !important; stroke:var(--trace) !important; stroke-width:2px !important;
+          vector-effect:non-scaling-stroke; pointer-events:none;
+        }
         .mermaid-error { padding:14px 16px; color:#b42318; white-space:pre-wrap; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
         .table-wrap { width:calc(100vw - 36px); margin:1.35em 0 2em; position:relative; left:50%; transform:translateX(-50%); overflow:auto; background:var(--bg); }
         details .table-wrap { width:100%; left:auto; transform:none; }
@@ -477,6 +504,7 @@ struct MarkdownRenderer {
       });
 
       \#(diagramLayout)
+      \#(vendor("diagram-relations", "js") ?? "")
       async function renderDiagram(node, source) {
         const prepared = typeof keenDiagramSource === 'function' ? await keenDiagramSource(source) : source;
         if (prepared !== source) {
@@ -507,6 +535,10 @@ struct MarkdownRenderer {
             const task = rendering.then(() => renderDiagram(node, source));
             rendering = task.catch(() => {});
             await task;
+            const er = node.querySelector('svg.erDiagram');
+            if (er && typeof keenERRelations === 'function') {
+              try { keenERRelations(er); } catch { /* Keep the original SVG usable. */ }
+            }
             requestAnimationFrame(() => fit(shell));
           } catch (error) {
             shell.querySelector('.mermaid-toolbar').hidden = true;
