@@ -44,6 +44,8 @@ KeenApp
 - 当前内置 JavaScript 是应用可信资源；文档不能注入脚本。
 - Mermaid 12.3.0 随 App 本地打包，仅在文档包含 `mermaid` 代码块时读入页面；流程图使用内置 ELK 布局与圆角连线，并固定使用 `securityLevel: strict`。
 
+图表布局在 `diagram-layout.js` 中处理。Markdown 围栏仍由 swift-markdown 读取，Keen 从 Mermaid 的 `getDiagramFromText` 获取节点与关系，只对渲染副本添加 ELK 参数。每张图单独配置，在同一页面串行解析和绘制，避免展开折叠块时共享配置相互影响。预处理失败或试排失败时使用原图重试。升级 Mermaid 时应重新验证 `db.getData()` 中的基数、字段、别名和箭头类型，以及实际 SVG 坐标。
+
 ## 当前技术债务
 
 - Security-Scoped Bookmark 尚未持久化。

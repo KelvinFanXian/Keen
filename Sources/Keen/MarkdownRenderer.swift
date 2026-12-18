@@ -311,6 +311,7 @@ struct MarkdownRenderer {
         """
     }
 
+    private static let diagramLayout = vendor("diagram-layout", "js") ?? ""
     private static let mermaidBootstrap = #"""
     (() => {
       const shells = [...document.querySelectorAll('.mermaid-shell')];
@@ -475,6 +476,25 @@ struct MarkdownRenderer {
         viewport.addEventListener('lostpointercapture', endDrag);
       });
 
+      \#(diagramLayout)
+      async function renderDiagram(node, source) {
+        const prepared = typeof keenDiagramSource === 'function' ? await keenDiagramSource(source) : source;
+        if (prepared !== source) {
+          try {
+            node.textContent = prepared;
+            await mermaid.run({ nodes: [node] });
+            if (node.querySelector('svg')) return;
+          } catch {
+            // Retry the exact original, including any syntax the layout helper missed.
+          }
+          node.removeAttribute('data-processed');
+          node.textContent = source;
+        }
+        await mermaid.run({ nodes: [node] });
+      }
+
+      // Mermaid shares parser and config state. Serialize lazy disclosures with initial rendering.
+      let rendering = Promise.resolve();
       const renderVisible = async candidates => {
         for (const shell of candidates) {
           if (shell.closest('details:not([open])')) continue;
@@ -484,7 +504,9 @@ struct MarkdownRenderer {
           const node = shell.querySelector('.mermaid');
           const source = node.textContent;
           try {
-            await mermaid.run({ nodes:[node], suppressErrors:true });
+            const task = rendering.then(() => renderDiagram(node, source));
+            rendering = task.catch(() => {});
+            await task;
             requestAnimationFrame(() => fit(shell));
           } catch (error) {
             shell.querySelector('.mermaid-toolbar').hidden = true;

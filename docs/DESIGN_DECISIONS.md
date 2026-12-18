@@ -48,3 +48,13 @@ Vim 键位是可选的“焦点内导航层”：正文 WebView 获得焦点且�
 节点内的文字块整体居中；多行时各行左对齐，避免短末行在卡片中飘到中央。单行标签仍居中。
 
 单图全屏使用 WebKit 原生全屏与滚动。缩放只改变图的 SVG 尺寸，正文的字号和其他图的比例保持不变。全屏按可用宽高适应整图，退出恢复原图比例、平移和正文位置。
+
+## D-009：Mermaid 先保留业务关系，再优化走线
+
+保留 D-008 的中文排版与圆角连线。允许共享引用多绕一段，避免把不同单据的明细穿插在一起。Keen 没有业务模型，只使用图中可核实的线索，不添加关系、分组框或业务标签。
+
+- ER 图根据一对多基数识别主从方向。多个候选主表竞争时，优先考虑明细里明确标记的 FK，同等条件下优先采用匹配主表名的 `xxx_id`。同分不指定归属。自关联与多对多不参与推断。按原顺序遍历各组，只在必要时预声明安全的实体标识，使用 [ELK 的节点顺序约束](https://eclipse.dev/elk/reference/options/org-eclipse-elk-layered-crossingMinimization-forceNodeModelOrder.html) 保持同层相邻。顺序约束不保证每条边都短。
+- 有明确单向箭头、分叉且无环的流程图使用 `LONGEST_PATH_SOURCE` 从入口分层。较短分支可能需要长连线通向汇合点，宽度也可能增加。循环、双向和无向图继续使用默认布局。
+- [ER 分组](https://mermaid.js.org/syntax/entityRelationshipDiagram.html#subgraphs)、[流程图子图与方向](https://mermaid.js.org/syntax/flowchart.html#direction-in-subgraphs)、图内配置优先。与 [Codex 的围栏预览](https://github.com/openai/codex/blob/main/codex-rs/tui/src/markdown_render.rs) 一样，保留文档里的 Mermaid 源文。布局由本地 Mermaid 12.3.0 负责，无需改动 Markdown 解析器。
+
+2026-12-18 离屏验证见[可打开的样例](UI_MERMAID_SAMPLE.md)。另抽查 48 份技术文档的 177 个 Mermaid 围栏，156 个原样交给 Mermaid。对其余 21 个分别用原配置与新配置绘制，节点文本、标签和连线数量一致。这一检查不覆盖所有图的视觉效果。

@@ -12,4 +12,54 @@ flowchart LR
     UPDATE -->|否| READ
 ```
 
+## 主表和明细
+
+两张单据共用工序。汇报单下的明细和工时记录应当相邻，变更单靠近自己的明细。检查汇报单的上一版关系仍然可见。
+
+```mermaid
+erDiagram
+    REPORT ||--o{ LINE : "report_id"
+    TASK ||--o{ LINE : "task_code"
+    CHANGE ||--o{ CHANGE_LINE : "change_id"
+    TASK ||--o{ CHANGE_LINE : "task_code"
+    REPORT ||--o{ HOURS : "report_id"
+    REPORT |o--o| REPORT : "上一版"
+    REPORT["汇报单"] {
+        int id PK
+    }
+    CHANGE["变更单"] {
+        int id PK
+    }
+    LINE["汇报明细"] {
+        int report_id FK
+        string task_code FK
+    }
+    HOURS["工时记录"] {
+        int report_id FK
+    }
+    CHANGE_LINE["变更明细"] {
+        int change_id FK
+        string task_code FK
+    }
+    TASK["工序"] {
+        string code PK
+    }
+```
+
+## 并行步骤与汇合
+
+版本准备、检查和审批从同一层开始。检查通过后进入复核，复核与审批汇合后回读。最后，版本准备和回读汇合后发布。
+
+```mermaid
+flowchart LR
+    A[准备] --> B[版本准备]
+    A --> C{检查}
+    A --> D[审批]
+    B --> Z[发布]
+    C -->|通过| E[复核]
+    E --> F[回读]
+    D --> F
+    F --> Z
+```
+
 [返回 UI Walk 样本文档](UI_WALK_SAMPLE.md)
