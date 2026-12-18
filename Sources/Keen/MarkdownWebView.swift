@@ -352,7 +352,7 @@ enum PageFindScript {
               acceptNode(node) {
                 if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
                 const parent = node.parentElement;
-                if (!parent || parent.closest('script, style, textarea, svg, .mermaid, mark[data-keen-find]')) return NodeFilter.FILTER_REJECT;
+                if (!parent || parent.closest('script, style, textarea, svg, .mermaid, .katex, mark[data-keen-find]')) return NodeFilter.FILTER_REJECT;
                 return NodeFilter.FILTER_ACCEPT;
               }
             });

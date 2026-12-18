@@ -3,21 +3,52 @@ import Markdown
 
 struct MarkdownRenderer {
     func render(source: String, baseURL: URL) -> RenderedDocument {
-        let document = Document(parsing: source, options: [.parseBlockDirectives, .parseSymbolLinks])
-        var builder = HTMLBuilder(baseURL: baseURL)
+        let options: ParseOptions = [.parseBlockDirectives, .parseSymbolLinks]
+        var document = Document(parsing: source, options: options)
+        var math = MarkdownMath()
+        let masked = math.prepare(source, document: document)
+        if let masked {
+            document = Document(parsing: masked, options: options)
+        }
+        let lines = source.contains("[!") ? (masked ?? source).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) : []
+        var builder = HTMLBuilder(baseURL: baseURL, math: math, calloutLines: lines)
         let body = builder.render(document)
-        let mermaidScript = builder.hasMermaid ? Self.loadMermaidScript() : nil
-        return RenderedDocument(html: Self.page(body: body, mermaidScript: mermaidScript), headings: builder.headings)
+        let mermaidScript = builder.hasMermaid ? Self.vendor("mermaid.min", "js") : nil
+        let html = Self.page(body: body, mermaidScript: mermaidScript, hasMath: builder.hasMath)
+        return RenderedDocument(html: html, headings: builder.headings)
     }
 
-    private static func loadMermaidScript() -> String? {
-        let url = Bundle.module.url(forResource: "mermaid.min", withExtension: "js", subdirectory: "vendor")
-            ?? Bundle.module.url(forResource: "mermaid.min", withExtension: "js")
+    private static func vendor(_ name: String, _ ext: String) -> String? {
+        let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "vendor")
+            ?? Bundle.module.url(forResource: name, withExtension: ext)
         guard let url else { return nil }
         return try? String(contentsOf: url, encoding: .utf8)
     }
 
-    private static func page(body: String, mermaidScript: String?) -> String {
+    private static let mathRuntime: String = {
+        guard let js = vendor("katex.min", "js"), let css = vendor("katex.min", "css") else { return "" }
+        return """
+        <style>\(css)</style>
+        <script>\(js)</script>
+        <script>
+        document.querySelectorAll('main .keen-math').forEach(node => {
+          const original = node.textContent;
+          try {
+            katex.render(node.dataset.tex, node, {
+              displayMode:node.classList.contains('math-display'),
+              trust:false, strict:'ignore', throwOnError:true, maxExpand:500, maxSize:20
+            });
+          } catch {
+            node.textContent = original;
+            node.classList.add('math-error');
+            node.title = '公式无法排版，已保留原文';
+          }
+        });
+        </script>
+        """
+    }()
+
+    private static func page(body: String, mermaidScript: String?, hasMath: Bool) -> String {
         let mermaidRuntime = mermaidScript.map {
             "<script>\($0)</script><script>\(mermaidBootstrap)</script>"
         } ?? ""
@@ -44,6 +75,19 @@ struct MarkdownRenderer {
         html[data-style='swiss'] h5 { font-size:1.25rem; }
         p { margin:0 0 var(--paragraph-gap); } strong { font-weight:650; } a { color:var(--link); text-decoration:none; cursor:pointer; } a:hover { text-decoration:underline; text-underline-offset:2px; }
         blockquote { margin:1.2em 0; padding:.18em 1.05em; color:var(--quote); border-left:3px solid var(--line); }
+        .callout { --accent:#1769b5; margin:1.2em 0; padding:.75em 1em; border:0; border-left:3px solid var(--accent); border-radius:0 7px 7px 0; background:color-mix(in srgb,var(--accent) 5%,var(--bg)); color:var(--fg); }
+        .callout.tip { --accent:#167343; }
+        .callout.important { --accent:#7040b1; }
+        .callout.warning { --accent:#905800; }
+        .callout.caution { --accent:#bb302e; }
+        .callout > .callout-title { color:var(--accent); font-weight:650; margin:0; padding:0; border:0; }
+        .callout-title svg { width:1.12em; height:1.12em; vertical-align:-.18em; margin-right:.42em; }
+        .callout > .callout-title + * { margin-top:.5em; }
+        .callout > :last-child { margin-bottom:0; }
+        .callout .table-wrap { width:100%; left:auto; transform:none; }
+        .math-display { display:block; max-width:100%; margin:1em 0; padding:.25em 0; overflow-x:auto; }
+        .keen-math .katex-display { margin:0; width:max-content; min-width:100%; }
+        .math-error { font-family:ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
         details { margin:1em 0; padding:0 1em; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
         summary { cursor:pointer; font-weight:600; padding:.6em 0; }
         summary::marker { color:var(--muted); }
@@ -107,6 +151,7 @@ struct MarkdownRenderer {
         .task-list > li > p { margin:0; }
         </style></head>
         <body><main>\(body)</main>
+        \(hasMath ? mathRuntime : "")
         <script>
         const bridge = window.webkit?.messageHandlers?.keen;
         document.querySelectorAll('pre').forEach(pre => { const button=document.createElement('button'); button.className='copy-code'; button.textContent='复制'; button.onclick=()=>navigator.clipboard.writeText(pre.querySelector('code')?.innerText||''); pre.appendChild(button); });
@@ -443,6 +488,10 @@ private enum DisclosurePart {
 
 private struct HTMLBuilder {
     let baseURL: URL
+    let math: MarkdownMath
+    let calloutLines: [Substring]
+    var insideCallout = false
+    var hasMath = false
     var headings: [HeadingItem] = []
     var hasMermaid = false
     private var usedSlugs: [String: Int] = [:]
@@ -454,13 +503,13 @@ private struct HTMLBuilder {
         case let heading as Heading:
             let title = plainText(heading)
             let slug = uniqueSlug(title)
-            let line = heading.range?.lowerBound.line ?? 1
+            let line = math.sourceLine(heading.range?.lowerBound.line ?? 1)
             headings.append(HeadingItem(id: slug, title: title, level: heading.level, line: line))
             return "<h\(heading.level) id=\"\(escapeAttribute(slug))\">\(renderChildren(heading))</h\(heading.level)>"
         case let paragraph as Paragraph:
             return "<p>\(renderChildren(paragraph))</p>"
         case let text as Markdown.Text:
-            return escape(text.string)
+            return renderText(text.string)
         case let emphasis as Emphasis:
             return "<em>\(renderChildren(emphasis))</em>"
         case let strong as Strong:
@@ -469,7 +518,13 @@ private struct HTMLBuilder {
             return "<del>\(renderChildren(deletion))</del>"
         case let inlineCode as InlineCode:
             return "<code>\(escape(inlineCode.code))</code>"
+        case let symbol as SymbolLink:
+            // swift-markdown represents double-backtick examples as symbol links.
+            return "<code>\(escape(symbol.destination ?? ""))</code>"
         case let code as CodeBlock:
+            if code.language?.lowercased() == "math", code.code.utf8.count <= 8192 {
+                return renderFormula(MathExpression(tex: code.code, original: code.code, display: true))
+            }
             if code.language?.lowercased() == "mermaid" {
                 hasMermaid = true
                 return """
@@ -492,6 +547,7 @@ private struct HTMLBuilder {
             let language = code.language.map { " class=\"language-\(escapeAttribute($0))\"" } ?? ""
             return "<pre><code\(language)>\(escape(code.code))</code></pre>"
         case let quote as BlockQuote:
+            if let callout = renderCallout(quote) { return callout }
             return "<blockquote>\(renderChildren(quote))</blockquote>"
         case let link as Markdown.Link:
             let href = link.destination.map(escapeAttribute) ?? ""
@@ -505,16 +561,26 @@ private struct HTMLBuilder {
         case let table as Table:
             return renderTable(table)
         case let list as UnorderedList:
-            let taskClass = list.children.contains { ($0 as? ListItem)?.checkbox != nil } ? " class=\"task-list\"" : ""
+            let taskClass = list.children.contains { child in
+                guard let item = child as? ListItem else { return false }
+                return item.checkbox != nil || quotedTask(item) != nil
+            } ? " class=\"task-list\"" : ""
             return "<ul\(taskClass)>\(renderChildren(list))</ul>"
         case let list as OrderedList:
             return "<ol start=\"\(list.startIndex)\">\(renderChildren(list))</ol>"
         case let item as ListItem:
             let checkbox: String
-            switch item.checkbox {
+            let quoted = item.checkbox == nil ? quotedTask(item) : nil
+            switch item.checkbox ?? quoted {
             case .checked?: checkbox = "<input type=\"checkbox\" checked disabled>"
             case .unchecked?: checkbox = "<input type=\"checkbox\" disabled>"
             case nil: checkbox = ""
+            }
+            if quoted != nil, let paragraph = item.child(at: 0) as? Paragraph,
+               let text = paragraph.child(at: 0) as? Markdown.Text {
+                let initial = renderText(String(text.string.dropFirst(4)))
+                let rest = renderChildren(paragraph, skipping: 1)
+                return "<li>\(checkbox)<p>\(initial)\(rest)</p>\(renderChildren(item, skipping: 1))</li>"
             }
             return "<li>\(checkbox)\(renderChildren(item))</li>"
         case is ThematicBreak:
@@ -532,12 +598,71 @@ private struct HTMLBuilder {
         }
     }
 
-    private mutating func renderChildren(_ markup: any Markup) -> String {
+    private func hasLiteralMarker(_ text: Markdown.Text) -> Bool {
+        guard let start = text.range?.lowerBound, calloutLines.indices.contains(start.line - 1) else { return false }
+        return calloutLines[start.line - 1].utf8.dropFirst(start.column - 1).first == 91
+    }
+
+    // cmark can leave the checkbox in the first text node inside a quote.
+    private func quotedTask(_ item: ListItem) -> Checkbox? {
+        guard insideCallout, let paragraph = item.child(at: 0) as? Paragraph,
+              let text = paragraph.child(at: 0) as? Markdown.Text, hasLiteralMarker(text) else { return nil }
+        if text.string.hasPrefix("[ ] ") { return .unchecked }
+        if text.string.hasPrefix("[x] ") || text.string.hasPrefix("[X] ") { return .checked }
+        return nil
+    }
+
+    private mutating func renderCallout(_ quote: BlockQuote) -> String? {
+        guard let paragraph = quote.child(at: 0) as? Paragraph,
+              let first = paragraph.child(at: 0) as? Markdown.Text,
+              let match = first.string.prefixMatch(of: /^\[!([A-Za-z]+)\]([+-]?)(?:[ \t]+|$)/),
+              let kind = Callout(rawValue: match.1.lowercased()), hasLiteralMarker(first) else { return nil }
+        let previous = insideCallout
+        insideCallout = true
+        defer { insideCallout = previous }
+        let inline = Array(paragraph.children)
+        let split = inline.firstIndex { $0 is SoftBreak || $0 is LineBreak } ?? inline.count
+        var title = renderText(String(first.string[match.range.upperBound...]))
+        for item in inline[1..<split] { title += render(item) }
+        if title.isEmpty { title = kind.label }
+        let icon = """
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="\(kind.path)"/></svg>
+        """
+        var body = ""
+        if split + 1 < inline.count {
+            body = "<p>" + inline.dropFirst(split + 1).map { render($0) }.joined() + "</p>"
+        }
+        body += renderChildren(quote, skipping: 1)
+        let fold = !match.2.isEmpty
+        let container = fold ? "details" : "aside"
+        let header = fold ? "summary" : "div"
+        let open = match.2 == "+" ? " open" : ""
+        return """
+        <\(container) class="callout \(kind.color)"\(open)><\(header) class="callout-title">\(icon)\(title)</\(header)>\(body)</\(container)>
+        """
+    }
+
+    private mutating func renderFormula(_ expression: MathExpression) -> String {
+        hasMath = true
+        let style = expression.display ? "keen-math math-display" : "keen-math"
+        return "<span class=\"\(style)\" data-tex=\"\(escapeAttribute(expression.tex))\">\(escape(expression.original))</span>"
+    }
+
+    private mutating func renderText(_ value: String) -> String {
+        let escaped = escape(value)
+        guard !math.expressions.isEmpty else { return escaped }
+        return escaped.replacing(/[\u{F0000}-\u{FFFFD}]/) { match in
+            guard let expression = math.expressions[String(match.0)] else { return String(match.0) }
+            return renderFormula(expression)
+        }
+    }
+
+    private mutating func renderChildren(_ markup: any Markup, skipping count: Int = 0) -> String {
         // A disclosure cannot cross a list item or blockquote boundary.
         // Keep unmatched openers as source so they never hide later sections.
         var pending: [(index: Int, opening: String, summary: String?)] = []
         var chunks: [String] = []
-        for child in markup.children {
+        for child in markup.children.dropFirst(count) {
             guard let block = child as? HTMLBlock, let parts = DisclosurePart.parse(block.rawHTML) else {
                 chunks.append(render(child))
                 continue
@@ -596,8 +721,12 @@ private struct HTMLBuilder {
     }
 
     private func plainText(_ markup: any Markup) -> String {
-        if let text = markup as? Markdown.Text { return text.string }
+        if let text = markup as? Markdown.Text {
+            guard !math.expressions.isEmpty else { return text.string }
+            return text.string.replacing(/[\u{F0000}-\u{FFFFD}]/) { math.expressions[String($0.0)]?.original ?? String($0.0) }
+        }
         if let code = markup as? InlineCode { return code.code }
+        if let symbol = markup as? SymbolLink { return symbol.destination ?? "" }
         return markup.children.map(plainText).joined()
     }
 
