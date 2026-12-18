@@ -179,6 +179,33 @@ func webViewKeepsERFamiliesAndFlowBranchesTogether() async throws {
         tests.self = svg.querySelectorAll('.keen-er-frame').length === 1;
         send(viewport, 'pointerleave');
         tests.leave = !selected() && geometry() === original;
+
+        const table = id => svg.querySelector('g.node[id*="-entity-' + id + '-"]');
+        const total = table('TOTAL');
+        const count = selector => svg.querySelectorAll(selector).length;
+        const incident = () => paths.filter(p => p.classList.contains('keen-selected'));
+        send(total.querySelector('.label'), 'pointermove');
+        tests.nodeHover = incident().length === 5 &&
+          incident().every(p => p.dataset.id.includes('_entity-TOTAL-')) &&
+          count('.keen-er-frame') === 6 && count('.keen-er-pulse') === 0 &&
+          total.classList.contains('keen-focus') && !table('PLAN').classList.contains('keen-end');
+        click(total);
+        send(viewport, 'pointerleave');
+        send(label, 'pointermove');
+        const pulses = [...svg.querySelectorAll('.keen-er-pulse')];
+        tests.nodePin = incident().length === 5 && pulses.length === 5 &&
+          incident().every(p => pulses.some(a => a.getAttribute('d') === p.getAttribute('d')));
+        click(label);
+        tests.singleAgain = incident().length === 1 && selected() === pathFor(label) &&
+          count('.keen-er-pulse') === 1 && count('.keen-er-frame') === 2 && !count('.keen-focus');
+        const report = table('REPORT');
+        click(report.querySelector('.attribute-name'));
+        tests.bothDirections = incident().length === 6 && count('.keen-er-pulse') === 6 &&
+          count('.keen-er-frame') === 6 && report.classList.contains('keen-focus');
+        click(report.querySelector('.name'));
+        tests.nodeClear = !selected() && !count('.keen-er-frame, .keen-er-pulse, .keen-focus');
+        send(table('SEQUENCE'), 'pointermove');
+        tests.isolatedNode = !svg.classList.contains('keen-tracing') && geometry() === original;
         return tests;
       })()
       """#) as? [String: Bool]

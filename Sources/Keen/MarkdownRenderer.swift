@@ -125,7 +125,9 @@ struct MarkdownRenderer {
         .mermaid path.keen-er-accent { stroke-width:1.35px !important; pointer-events:none; }
         .mermaid path.keen-er-part { stroke:var(--relation) !important; }
         .mermaid path.keen-er-accent.keen-selected { stroke-width:3px !important; }
-        .mermaid .keen-er-part { cursor:pointer; }
+        .mermaid .keen-er-part, .mermaid .keen-er-node { cursor:pointer; }
+        .mermaid .keen-focus { --trace:#243b57; }
+        .mermaid .node.keen-focus rect.keen-er-frame { stroke-width:3px !important; }
         .mermaid .keen-er-part .labelBkg { background:var(--bg,white) !important; }
         .mermaid .keen-er-part .labelBkg * { color:var(--relation) !important; }
         .mermaid .keen-tracing .keen-er-halo { visibility:hidden; }

@@ -153,45 +153,68 @@ function keenERRelations(svg) {
       item.style.setProperty('--relation', edge.color);
       item.classList.add('keen-er-part');
     }
-    for (const item of [hit, path, label].filter(Boolean)) targets.set(item, edge);
+    const single = { edges: [edge] };
+    for (const item of [hit, path, label].filter(Boolean)) targets.set(item, single);
+    // Index only direct relationships. A self-reference has two ends on the same table.
+    for (const node of new Set(ends)) {
+      if (!targets.has(node)) {
+        node.classList.add('keen-er-node');
+        targets.set(node, { focus: node, edges: [] });
+      }
+      targets.get(node).edges.push(edge);
+    }
   }
 
   let active = null, pinned = null, press = null;
-  const pulse = document.createElementNS(svg.namespaceURI, 'path');
-  pulse.setAttribute('class', 'keen-er-pulse');
-  function pin(edge) {
-    pinned = edge;
-    highlight(edge);
-    pulse.remove();
-    if (!edge) return;
-    pulse.setAttribute('d', edge.path.getAttribute('d'));
-    pulse.setAttribute('transform', edge.path.getAttribute('transform') || '');
-    edge.path.after(pulse);
+  const frames = new Map();
+  const pulses = [];
+  function pin(selection) {
+    pinned = selection;
+    highlight(selection);
+    for (const pulse of pulses) pulse.remove();
+    pulses.length = 0;
+    if (!selection) return;
+    for (const {path} of selection.edges) {
+      const pulse = document.createElementNS(svg.namespaceURI, 'path');
+      pulse.setAttribute('class', 'keen-er-pulse');
+      pulse.setAttribute('d', path.getAttribute('d'));
+      if (path.hasAttribute('transform')) pulse.setAttribute('transform', path.getAttribute('transform'));
+      path.after(pulse);
+      pulses.push(pulse);
+    }
   }
-  function highlight(edge) {
-    if (active === edge) return;
-    if (active) {
-      for (const part of active.parts) part.classList.remove('keen-selected');
-      for (const node of active.ends) {
-        node.classList.remove('keen-end');
-        node.querySelector('.keen-er-frame')?.remove();
+  function highlight(selection) {
+    if (active === selection) return;
+    for (const edge of active?.edges || []) {
+      for (const part of edge.parts) part.classList.remove('keen-selected');
+    }
+    for (const [node, frame] of frames) {
+      node.classList.remove('keen-end', 'keen-focus');
+      node.style.removeProperty('--trace');
+      frame.remove();
+    }
+    frames.clear();
+    active = selection;
+    svg.classList.toggle('keen-tracing', !!selection);
+    if (!selection) return;
+
+    for (const edge of selection.edges) {
+      for (const part of edge.parts) part.classList.add('keen-selected');
+      for (const node of edge.ends) {
+        if (frames.has(node)) continue;
+        node.classList.add('keen-end');
+        if (node === selection.focus) node.classList.add('keen-focus');
+        else node.style.setProperty('--trace', edge.color);
+        const frame = document.createElementNS(svg.namespaceURI, 'rect');
+        const bounds = node.getBBox();
+        for (const key of ['x', 'y', 'width', 'height']) frame.setAttribute(key, bounds[key]);
+        frame.setAttribute('class', 'keen-er-frame');
+        node.append(frame);
+        frames.set(node, frame);
       }
     }
-    active = edge;
-    svg.classList.toggle('keen-tracing', !!edge);
-    if (!edge) return;
-    svg.style.setProperty('--trace', edge.color);
-    for (const part of edge.parts) part.classList.add('keen-selected');
-    for (const node of new Set(edge.ends)) {
-      node.classList.add('keen-end');
-      const frame = document.createElementNS(svg.namespaceURI, 'rect');
-      const bounds = node.getBBox();
-      for (const key of ['x', 'y', 'width', 'height']) frame.setAttribute(key, bounds[key]);
-      frame.setAttribute('class', 'keen-er-frame');
-      node.append(frame);
-    }
   }
-  const target = event => targets.get(event.target.closest('.keen-er-hit, .keen-er-part')) || null;
+  const target = event => targets.get(event.target.closest('.keen-er-hit, .keen-er-part, .keen-er-node')) || null;
   viewport.addEventListener('pointermove', event => {
     if (press || pinned || event.buttons) return;
     highlight(target(event));
@@ -199,11 +222,11 @@ function keenERRelations(svg) {
   viewport.addEventListener('pointerleave', () => highlight(pinned));
   // The viewport captures pointers for panning. Remember the original target and ignore drags.
   viewport.addEventListener('pointerdown', event => {
-    if (event.button === 0) press = {x:event.clientX, y:event.clientY, edge:target(event)};
+    if (event.button === 0) press = {x:event.clientX, y:event.clientY, selection:target(event)};
   });
   viewport.addEventListener('pointerup', event => {
     if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4) {
-      pin(press.edge === pinned ? null : press.edge);
+      pin(press.selection === pinned ? null : press.selection);
     }
     press = null;
   });
