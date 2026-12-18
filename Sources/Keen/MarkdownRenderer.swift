@@ -44,6 +44,11 @@ struct MarkdownRenderer {
         html[data-style='swiss'] h5 { font-size:1.25rem; }
         p { margin:0 0 var(--paragraph-gap); } strong { font-weight:650; } a { color:var(--link); text-decoration:none; cursor:pointer; } a:hover { text-decoration:underline; text-underline-offset:2px; }
         blockquote { margin:1.2em 0; padding:.18em 1.05em; color:var(--quote); border-left:3px solid var(--line); }
+        details { margin:1em 0; padding:0 1em; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
+        summary { cursor:pointer; font-weight:600; padding:.6em 0; }
+        summary::marker { color:var(--muted); }
+        summary:focus-visible { outline:2px solid var(--link); outline-offset:2px; }
+        details[open] > summary { margin-bottom:.8em; border-bottom:1px solid var(--soft-line); }
         code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.87em; background:var(--code); border-radius:4px; padding:.14em .34em; }
         pre { position:relative; overflow:auto; margin:1.2em 0; padding:15px 17px; border:1px solid var(--line); border-radius:6px; background:var(--code); line-height:1.5; }
         pre code { padding:0; background:none; white-space:pre; }
@@ -70,6 +75,7 @@ struct MarkdownRenderer {
         .mermaid .nodeLabel p { display:inline-block; max-width:100%; text-align:left; }
         .mermaid-error { padding:14px 16px; color:#b42318; white-space:pre-wrap; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
         .table-wrap { width:calc(100vw - 36px); margin:1.35em 0 2em; position:relative; left:50%; transform:translateX(-50%); overflow:auto; background:var(--bg); }
+        details .table-wrap { width:100%; left:auto; transform:none; }
         table { width:auto; min-width:0; max-width:100%; border:1px solid var(--line); border-radius:5px; border-spacing:0; border-collapse:separate; font-size:.96em; line-height:1.42; font-variant-numeric:tabular-nums; color:var(--fg); overflow:hidden; }
         th,td { padding:10px 12px; border-right:1px solid var(--soft-line); border-bottom:1px solid var(--soft-line); text-align:left; vertical-align:top; overflow-wrap:anywhere; }
         th:last-child,td:last-child { border-right:0; } tbody tr:last-child td { border-bottom:0; }
@@ -128,10 +134,18 @@ struct MarkdownRenderer {
         window.addEventListener('scroll',onScroll,{passive:true});
         const decodeAnchor=value=>{ try { return decodeURIComponent(value); } catch { return value; } };
         const anchorSlug=value=>Array.from(value.toLowerCase()).map(char=>/[a-z0-9]/i.test(char)||char.codePointAt(0)>127?char:'-').join('').replace(/-+/g,'-').replace(/^-|-$/g,'')||'section';
+        window.keenReveal=target=>{
+          const summary=target.closest('summary');
+          const start=summary ? summary.parentElement.parentElement : target.parentElement;
+          for(let parent=start; parent; parent=parent.parentElement){
+            if(parent.tagName==='DETAILS' && !parent.open) parent.open=true;
+          }
+        };
         window.keenScrollTo=id=>{
           const anchor=id;
           const target=document.getElementById(anchor)||document.getElementById(anchorSlug(anchor))||headings.find(heading=>heading.textContent.trim()===anchor);
           if(!target) return null;
+          window.keenReveal(target);
           target.scrollIntoView({behavior:'auto',block:'start'});
           return target.id;
         };
@@ -240,9 +254,15 @@ struct MarkdownRenderer {
         const stage = shell.querySelector('.mermaid-stage');
         const svg = stage.querySelector('svg');
         if (!svg) return;
+        if (shell.closest('details:not([open])') || viewport.clientWidth <= 8) {
+          shell.dataset.needsFit = 'true';
+          return;
+        }
+        delete shell.dataset.needsFit;
         const box = svg.viewBox?.baseVal;
-        const naturalWidth = box?.width || svg.getBoundingClientRect().width || 1;
-        const naturalHeight = box?.height || svg.getBoundingClientRect().height || 1;
+        // For SVGs without a viewBox, later measurements include the user's zoom.
+        const naturalWidth = box?.width || Number(stage.dataset.naturalWidth) || svg.getBoundingClientRect().width || 1;
+        const naturalHeight = box?.height || Number(stage.dataset.naturalHeight) || svg.getBoundingClientRect().height || 1;
         stage.dataset.naturalWidth = naturalWidth;
         stage.dataset.naturalHeight = naturalHeight;
         stage.dataset.scale = Math.min(1, (viewport.clientWidth - 8) / naturalWidth).toFixed(3);
@@ -357,8 +377,12 @@ struct MarkdownRenderer {
         viewport.addEventListener('lostpointercapture', endDrag);
       });
 
-      (async () => {
-        for (const shell of shells) {
+      const renderVisible = async candidates => {
+        for (const shell of candidates) {
+          if (shell.closest('details:not([open])')) continue;
+          if (shell.dataset.needsFit) fit(shell);
+          if (shell.dataset.started) continue;
+          shell.dataset.started = 'true';
           const node = shell.querySelector('.mermaid');
           const source = node.textContent;
           try {
@@ -373,9 +397,48 @@ struct MarkdownRenderer {
             shell.appendChild(message);
           }
         }
-      })();
+      };
+      document.addEventListener('toggle', event => {
+        if (event.target.matches('details[open]')) renderVisible(event.target.querySelectorAll('.mermaid-shell'));
+      }, true);
+      renderVisible(shells);
     })();
     """#
+}
+
+// CommonMark can group several tags in one HTML block or put Markdown siblings
+// between them. Only accept whole blocks of known tags and plain text.
+private enum DisclosurePart {
+    case start(open: Bool), summary(String), text(String), end
+
+    static func parse(_ html: String) -> [(part: Self, source: String)]? {
+        var input = html[...]
+        var result: [(Self, String)] = []
+        while !input.isEmpty {
+            input = input.drop(while: \.isWhitespace)
+            if input.isEmpty { break }
+            let part: Self
+            let end: String.Index
+            if let tag = input.prefixMatch(of: /(?i)<details(?:\s+(open)(?:\s*=\s*(?:"[^"]*"|'[^']*'|open))?)?\s*>/) {
+                part = .start(open: tag.1 != nil)
+                end = tag.range.upperBound
+            } else if let tag = input.prefixMatch(of: /(?i)<summary\s*>([^<]*)<\/summary\s*>/) {
+                part = .summary(String(tag.1))
+                end = tag.range.upperBound
+            } else if let tag = input.prefixMatch(of: /(?i)<\/details\s*>/) {
+                part = .end
+                end = tag.range.upperBound
+            } else if !result.isEmpty, input.first != "<" {
+                end = input.firstIndex(of: "<") ?? input.endIndex
+                part = .text(String(input[..<end]))
+            } else {
+                return nil
+            }
+            result.append((part, String(input[..<end])))
+            input = input[end...]
+        }
+        return result
+    }
 }
 
 private struct HTMLBuilder {
@@ -470,7 +533,40 @@ private struct HTMLBuilder {
     }
 
     private mutating func renderChildren(_ markup: any Markup) -> String {
-        markup.children.map { render($0) }.joined()
+        // A disclosure cannot cross a list item or blockquote boundary.
+        // Keep unmatched openers as source so they never hide later sections.
+        var pending: [(index: Int, opening: String, summary: String?)] = []
+        var chunks: [String] = []
+        for child in markup.children {
+            guard let block = child as? HTMLBlock, let parts = DisclosurePart.parse(block.rawHTML) else {
+                chunks.append(render(child))
+                continue
+            }
+            for (part, source) in parts {
+                let fallback = "<pre><code>\(escape(source))</code></pre>"
+                switch part {
+                case .start(let open):
+                    pending.append((chunks.count, open ? "<details open>" : "<details>", nil))
+                    chunks.append(fallback)
+                case .summary(let title) where pending.last?.index == chunks.count - 1:
+                    pending[pending.count - 1].summary = "<summary>\(escape(title))</summary>"
+                    chunks.append(fallback)
+                case .end:
+                    guard let start = pending.popLast() else {
+                        chunks.append(fallback)
+                        continue
+                    }
+                    chunks[start.index] = start.opening
+                    if let summary = start.summary { chunks[start.index + 1] = summary }
+                    chunks.append("</details>")
+                case .text(let value):
+                    chunks.append(escape(value))
+                case .summary:
+                    chunks.append(fallback)
+                }
+            }
+        }
+        return chunks.joined()
     }
 
     private mutating func renderTable(_ table: Table) -> String {

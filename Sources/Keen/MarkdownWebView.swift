@@ -328,7 +328,7 @@ struct PageFindResult: Equatable {
     var count = 0
 }
 
-private enum PageFindScript {
+enum PageFindScript {
     static let source = #"""
     (() => {
       if (window.keenFind) return;
@@ -352,7 +352,7 @@ private enum PageFindScript {
               acceptNode(node) {
                 if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
                 const parent = node.parentElement;
-                if (!parent || parent.closest('script, style, textarea, svg, mark[data-keen-find]')) return NodeFilter.FILTER_REJECT;
+                if (!parent || parent.closest('script, style, textarea, svg, .mermaid, mark[data-keen-find]')) return NodeFilter.FILTER_REJECT;
                 return NodeFilter.FILTER_ACCEPT;
               }
             });
@@ -394,6 +394,7 @@ private enum PageFindScript {
           mark.style.boxShadow = itemIndex === index ? '0 0 0 1px rgba(170,90,0,.28)' : 'none';
         });
         window.__keenFindIndex = index;
+        window.keenReveal?.(marks[index]);
         marks[index].scrollIntoView({ block: 'center', behavior: 'smooth' });
         return { index: index + 1, count: marks.length };
       };

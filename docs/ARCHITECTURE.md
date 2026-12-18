@@ -34,7 +34,8 @@ KeenApp
 
 ## 安全边界
 
-- 原始 Markdown HTML 节点统一转义，不直接注入 DOM。
+- 只在同一 Markdown 容器的 HTML 块间配对 `<details>` 和 `</details>`，按白名单生成原生折叠区、布尔属性 `open` 和纯文本 `<summary>`。标题、非白名单 HTML 和未配对标签均转义，不直接注入 DOM。代码示例不参与配对。
+- 折叠区正文与标签之间留空行时，正文沿用原 Markdown 语法树，保留标题行号、表格和链接。跳转及查找按需展开祖先，折叠内的 Mermaid 在可见时才渲染。
 - 远程图片和越过文档目录的图片路径不渲染，避免非预期网络请求与路径穿越。
 - 链接点击由 `WKNavigationDelegate` 接管；仅 Markdown 本地链接在 Keen 打开，HTTP(S)/mailto 交给系统。
 - WebKit 使用非持久化数据存储。
