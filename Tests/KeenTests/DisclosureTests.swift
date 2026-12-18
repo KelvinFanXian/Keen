@@ -56,6 +56,38 @@ private let exercise = """
     #expect(complete.html.contains("</details><p>下一题</p>"))
 }
 
+@Test func preservesMarkdownExamplesAlongsideRenderedContent() {
+    let source = """
+    <details><summary>文档示例</summary>
+
+    ```markdown
+    <details><summary>示例标题</summary>
+
+    | 示例列 | 状态 |
+    | --- | --- |
+    | 代码 | 原样 |
+
+    </details>
+    ```
+
+    | 实际列 | 状态 |
+    | --- | --- |
+    | [任务](任务.md) | 完成 |
+
+    - [x] 已核对
+
+    </details>
+    """
+    let html = MarkdownRenderer().render(source: source, baseURL: FileManager.default.temporaryDirectory).html
+    #expect(html.contains("<code class=\"language-markdown\">&lt;details&gt;"))
+    #expect(html.contains("| 示例列 | 状态 |"))
+    #expect(html.components(separatedBy: "<table ").count == 2)
+    #expect(html.contains("<th>实际列</th>"))
+    #expect(html.contains("href=\"任务.md\""))
+    #expect(html.contains("type=\"checkbox\" checked"))
+    #expect(html.components(separatedBy: "</details>").count == 2)
+}
+
 @Test func supportsOpenSeparateAndCompactDisclosures() {
     let source = """
     > <DETAILS OPEN="open">
